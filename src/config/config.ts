@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { basename, dirname, join } from "node:path";
 import { homedir, userInfo } from "node:os";
 import { paths } from "./paths.ts";
+import { parseIdentityText } from "./ts3-import.ts";
 
 export type TalkMode = "vad" | "toggle" | "ptt";
 export type DesktopNotifications = "off" | "unfocused" | "always";
@@ -244,12 +245,12 @@ export function renameIdentity(oldName: string, newName: string): string {
 
 export function importIdentityFile(sourcePath: string, name?: string): IdentityInfo {
   const resolved = expandHome(sourcePath.trim());
-  const raw = readFileSync(resolved, "utf8").trim();
-  if (!raw) throw new Error("Identity file is empty");
-  const base = name?.trim() || basename(resolved).replace(/\.ini$/i, "");
+  const raw = readFileSync(resolved, "utf8");
+  const parsed = parseIdentityText(raw);
+  const base = name?.trim() || parsed.name?.trim() || basename(resolved).replace(/\.ini$/i, "");
   const clean = sanitizeIdentityName(base);
-  saveIdentity(raw, clean);
-  return listIdentities().find((i) => i.name === clean) ?? { name: clean, exists: true, preview: raw.slice(0, 14), size: raw.length, modifiedAt: Date.now() };
+  saveIdentity(parsed.value, clean);
+  return listIdentities().find((i) => i.name === clean) ?? { name: clean, exists: true, preview: parsed.value.slice(0, 14), size: parsed.value.length, modifiedAt: Date.now() };
 }
 
 export function exportIdentityFile(name: string, destPath: string): void {

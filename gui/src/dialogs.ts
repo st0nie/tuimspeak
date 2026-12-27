@@ -485,11 +485,13 @@ function renderBookmarksModal(
       </div>
     </div>
     <div class="modal-footer">
+      <button class="btn" id="bm-import-ts3" style="margin-right:auto">Import from TeamSpeak 3</button>
       <button class="btn primary" data-close>Done</button>
     </div>
   `;
 
   wireClose(el, cb);
+  el.querySelector("#bm-import-ts3")?.addEventListener("click", () => cb.send("importLocalTs3"));
 
   el.querySelectorAll<HTMLElement>("[data-bm-sel]").forEach((btn) =>
     btn.addEventListener("click", () => cb.openModal({ kind: "bookmarks", selected: Number(btn.dataset.bmSel) })),
@@ -620,11 +622,13 @@ function renderIdentitiesModal(
       </div>
     </div>
     <div class="modal-footer">
+      <button class="btn" id="id-import-ts3" style="margin-right:auto">Import from TeamSpeak 3</button>
       <button class="btn primary" data-close>Done</button>
     </div>
   `;
 
   wireClose(el, cb);
+  el.querySelector("#id-import-ts3")?.addEventListener("click", () => cb.send("importLocalTs3"));
 
   el.querySelectorAll<HTMLElement>("[data-id-sel]").forEach((btn) =>
     btn.addEventListener("click", () => cb.openModal({ kind: "identities", selected: btn.dataset.idSel })),

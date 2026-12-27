@@ -386,6 +386,9 @@ export class GuiBridge {
         case "deleteIdentity":
           if (typeof args.name === "string") controller.deleteIdentityProfile(args.name);
           return;
+        case "importLocalTs3":
+          controller.importFromLocalTs3();
+          return;
 
         // ---- Tree & Channels ----
         case "select":

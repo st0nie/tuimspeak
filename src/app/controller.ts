@@ -25,6 +25,7 @@ import {
   type IdentityInfo,
   type KeyAction,
 } from "../config/config.ts";
+import { readLocalTs3Database } from "../config/ts3-import.ts";
 import { Session } from "../session/session.ts";
 import type { SessionState } from "../state/session.ts";
 import { desktopNotify } from "../notify.ts";
@@ -887,6 +888,71 @@ export class Controller {
     this.refreshIdentities();
     if (this.state.config.defaultIdentity === name) this.setConfig({ defaultIdentity: "default" });
     this.notify(`Deleted identity "${name}"`);
+  }
+
+  /** One-click import of identities and bookmarks from local macOS TeamSpeak 3 settings.db. */
+  importFromLocalTs3(dbPath?: string): { identities: number; bookmarks: number } {
+    try {
+      const { identities, bookmarks } = readLocalTs3Database(dbPath);
+      if (identities.length === 0 && bookmarks.length === 0) {
+        this.notify("No identities or bookmarks found in local TeamSpeak 3", "info");
+        return { identities: 0, bookmarks: 0 };
+      }
+
+      const usedNames = new Set<string>();
+      let primaryIdentity: string | undefined;
+      for (const entry of identities) {
+        const suffix = entry.nickname && entry.nickname !== "TeamSpeakUser" ? entry.nickname : entry.name;
+        let candidate = sanitizeIdentityName(`ts3-${suffix}`);
+        let n = 2;
+        while (usedNames.has(candidate)) {
+          candidate = sanitizeIdentityName(`ts3-${suffix}-${n++}`);
+        }
+        usedNames.add(candidate);
+        if (this.options.persist !== false) {
+          saveIdentity(entry.identity, candidate);
+        }
+        if (entry.isDefault || !primaryIdentity) {
+          primaryIdentity = candidate;
+        }
+      }
+
+      const existing = [...this.state.bookmarks];
+      let addedBookmarks = 0;
+      for (const bm of bookmarks) {
+        const idx = existing.findIndex((x) => x.address.toLowerCase() === bm.address.toLowerCase());
+        const withId: Bookmark = { ...bm, identity: primaryIdentity ?? bm.identity };
+        if (idx >= 0) {
+          existing[idx] = { ...existing[idx]!, ...withId };
+        } else {
+          existing.push(withId);
+          addedBookmarks++;
+        }
+      }
+
+      if (bookmarks.length > 0) {
+        this.store.setState({ bookmarks: existing });
+        if (this.options.persist !== false) saveBookmarks(existing);
+      }
+
+      this.refreshIdentities();
+      if (primaryIdentity) {
+        const defaultEntry = identities.find((i) => i.isDefault) ?? identities[0];
+        const patch: Partial<Config> = { defaultIdentity: primaryIdentity };
+        if (defaultEntry?.nickname && defaultEntry.nickname !== "TeamSpeakUser") {
+          patch.nickname = defaultEntry.nickname;
+        }
+        this.setConfig(patch);
+      }
+
+      this.notify(
+        `Imported ${identities.length} ${identities.length === 1 ? "identity" : "identities"} & ${bookmarks.length} ${bookmarks.length === 1 ? "bookmark" : "bookmarks"} from TeamSpeak 3${primaryIdentity ? ` (active: ${primaryIdentity})` : ""}`,
+      );
+      return { identities: identities.length, bookmarks: addedBookmarks };
+    } catch (err) {
+      this.notify(`Can't import from TeamSpeak 3: ${(err as Error).message}`, "error");
+      return { identities: 0, bookmarks: 0 };
+    }
   }
 
   /** The connect request behind a session, for "Add to bookmarks". */
