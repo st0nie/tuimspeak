@@ -8,6 +8,8 @@ struct MacAppCallbacks {
   std::function<void(std::string)> onShortcut;
   std::function<void()> onToggleMic;
   std::function<void()> onToggleSpeaker;
+  std::function<void(int, bool)> onConnectBookmark;
+  std::function<void()> onBookmarkCurrent;
   std::function<void()> onQuit;
 };
 
@@ -30,6 +32,9 @@ void SetupMacAppIntegration(void* nsWindowHandle, MacAppCallbacks callbacks);
 
 /// Updates live tray & Self menu checkmarks for mic/speaker mute and connection state.
 void UpdateMacTrayState(bool micMuted, bool speakerMuted, bool connected);
+
+/// Updates the native macOS Bookmarks menu items from a backend `"type":"bookmarks"` JSON event.
+void UpdateMacBookmarksFromJson(const std::string& jsonLine);
 
 /// Brings the main window back from minimized or hidden state and focuses it.
 void ShowMainWindow(void* nsWindowHandle);

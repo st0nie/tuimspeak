@@ -20,6 +20,8 @@
 @property(nonatomic, strong) NSMenuItem* traySpkItem;
 @property(nonatomic, strong) NSMenuItem* menuMicItem;
 @property(nonatomic, strong) NSMenuItem* menuSpkItem;
+@property(nonatomic, strong) NSMenu* bookmarksMenu;
+@property(nonatomic, strong) NSMenuItem* menuBookmarkCurrentItem;
 @end
 
 namespace {
@@ -166,6 +168,23 @@ NSImage* CreateTrayTemplateImage() {
   if (g_callbacks.onToggleSpeaker) g_callbacks.onToggleSpeaker();
 }
 
+- (void)bookmarkCurrentServer:(id)sender {
+  (void)sender;
+  if (g_callbacks.onBookmarkCurrent) g_callbacks.onBookmarkCurrent();
+}
+
+- (void)connectBookmark:(id)sender {
+  NSMenuItem* item = (NSMenuItem*)sender;
+  [self showMainWindow:nil];
+  if (g_callbacks.onConnectBookmark) g_callbacks.onConnectBookmark((int)item.tag, true);
+}
+
+- (void)connectBookmarkNewTab:(id)sender {
+  NSMenuItem* item = (NSMenuItem*)sender;
+  [self showMainWindow:nil];
+  if (g_callbacks.onConnectBookmark) g_callbacks.onConnectBookmark((int)item.tag, false);
+}
+
 - (void)quitApp:(id)sender {
   (void)sender;
   if (g_callbacks.onQuit) {
@@ -301,11 +320,17 @@ void SetupMacAppIntegration(void* nsWindowHandle, MacAppCallbacks callbacks) {
     [connMenuItem setSubmenu:connMenu];
     [mainMenu addItem:connMenuItem];
 
-    // Bookmarks Menu
+    // Bookmarks Menu (populated dynamically with saved bookmarks)
     NSMenuItem* bmMenuItem = [[NSMenuItem alloc] initWithTitle:@"Bookmarks" action:nil keyEquivalent:@""];
     NSMenu* bmMenu = [[NSMenu alloc] initWithTitle:@"Bookmarks"];
+    [bmMenu setAutoenablesItems:NO];
     NSMenuItem* manageBmItem = [bmMenu addItemWithTitle:@"Manage Bookmarks…" action:@selector(openBookmarks:) keyEquivalent:@"b"];
     [manageBmItem setTarget:g_macController];
+    NSMenuItem* addBmItem = [bmMenu addItemWithTitle:@"Add to Bookmarks" action:@selector(bookmarkCurrentServer:) keyEquivalent:@"d"];
+    [addBmItem setTarget:g_macController];
+    [addBmItem setEnabled:NO];
+    g_macController.menuBookmarkCurrentItem = addBmItem;
+    g_macController.bookmarksMenu = bmMenu;
     [bmMenuItem setSubmenu:bmMenu];
     [mainMenu addItem:bmMenuItem];
 
@@ -436,7 +461,61 @@ void UpdateMacTrayState(bool micMuted, bool speakerMuted, bool connected) {
     g_macController.traySpkItem.state = spkState;
     g_macController.menuMicItem.state = micState;
     g_macController.menuSpkItem.state = spkState;
+    g_macController.menuBookmarkCurrentItem.enabled = connected ? YES : NO;
     g_macController.trayStatusItem.title = connected ? @"TuimSpeak · Connected" : @"TuimSpeak · Not Connected";
+  });
+}
+
+void UpdateMacBookmarksFromJson(const std::string& jsonLine) {
+  std::string copy = jsonLine;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!g_macController || !g_macController.bookmarksMenu) return;
+    NSData* data = [NSData dataWithBytes:copy.data() length:copy.size()];
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![parsed isKindOfClass:[NSDictionary class]]) return;
+    NSArray* list = [(NSDictionary*)parsed objectForKey:@"bookmarks"];
+    if (![list isKindOfClass:[NSArray class]]) return;
+
+    NSMenu* menu = g_macController.bookmarksMenu;
+    // Keep the first two static items ("Manage Bookmarks…" and "Add to Bookmarks")
+    while ([menu numberOfItems] > 2) {
+      [menu removeItemAtIndex:[menu numberOfItems] - 1];
+    }
+
+    if ([list count] == 0) return;
+    [menu addItem:[NSMenuItem separatorItem]];
+
+    for (id entry in list) {
+      if (![entry isKindOfClass:[NSDictionary class]]) continue;
+      NSDictionary* dict = (NSDictionary*)entry;
+      NSNumber* idxNum = dict[@"index"];
+      NSString* name = dict[@"name"];
+      NSString* address = dict[@"address"];
+      if (![idxNum isKindOfClass:[NSNumber class]]) continue;
+      NSString* title = ([name isKindOfClass:[NSString class]] && [name length] > 0)
+                            ? name
+                            : ([address isKindOfClass:[NSString class]] ? address : @"Server");
+
+      NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
+                                                    action:@selector(connectBookmark:)
+                                             keyEquivalent:@""];
+      [item setTarget:g_macController];
+      [item setTag:[idxNum integerValue]];
+      if ([address isKindOfClass:[NSString class]] && [address length] > 0) {
+        [item setToolTip:address];
+      }
+      [menu addItem:item];
+
+      // Holding Option (⌥) while clicking connects in a new tab (native macOS alternate item!)
+      NSMenuItem* altItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"%@ (New Tab)", title]
+                                                       action:@selector(connectBookmarkNewTab:)
+                                                keyEquivalent:@""];
+      [altItem setKeyEquivalentModifierMask:NSEventModifierFlagOption];
+      [altItem setAlternate:YES];
+      [altItem setTarget:g_macController];
+      [altItem setTag:[idxNum integerValue]];
+      [menu addItem:altItem];
+    }
   });
 }
 

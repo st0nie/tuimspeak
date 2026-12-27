@@ -123,6 +123,13 @@ class TuimSpeakApp : public WindowListener {
             },
             .onToggleMic = [this]() { backend_.Send(R"({"cmd":"toggleMic","args":{}})"); },
             .onToggleSpeaker = [this]() { backend_.Send(R"({"cmd":"toggleSpeaker","args":{}})"); },
+            .onConnectBookmark = [this](int index, bool replaceActive) {
+              backend_.Send(
+                  std::string(R"({"cmd":"connectBookmark","args":{"index":)") +
+                  std::to_string(index) +
+                  R"(,"replaceActive":)" + (replaceActive ? "true" : "false") + "}}");
+            },
+            .onBookmarkCurrent = [this]() { backend_.Send(R"({"cmd":"bookmarkSession","args":{}})"); },
             .onQuit = [this]() {
               app_->PostTask([this]() { QuitCleanly(); });
             },
@@ -159,6 +166,9 @@ class TuimSpeakApp : public WindowListener {
             app_->PostTask([this, theme]() { ApplyTheme(theme); });
           }
           SyncTrayFromStateLine(line);
+          if (line.find(R"("type":"bookmarks")") != std::string::npos) {
+            tuim::UpdateMacBookmarksFromJson(line);
+          }
           api_.Emit("backend", line);
         },
         [](std::string errLine) {

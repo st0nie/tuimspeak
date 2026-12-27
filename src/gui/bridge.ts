@@ -45,6 +45,7 @@ export class GuiBridge {
 
     let prevVoice = controller.store.getState().voice;
     let prevDialog = controller.store.getState().dialog;
+    let prevBookmarks = controller.store.getState().bookmarks;
     this.lastTheme = controller.store.getState().config.theme;
 
     controller.store.subscribe((state, prev) => {
@@ -53,6 +54,14 @@ export class GuiBridge {
       if (state.config.theme !== this.lastTheme) {
         this.lastTheme = state.config.theme;
         this.emit({ type: "theme", theme: state.config.theme });
+      }
+
+      if (state.bookmarks !== prevBookmarks) {
+        prevBookmarks = state.bookmarks;
+        this.emit({
+          type: "bookmarks",
+          bookmarks: state.bookmarks.map((b, index) => ({ index, name: b.name, address: b.address })),
+        });
       }
 
       if (state.dialog !== prevDialog) {
@@ -110,6 +119,10 @@ export class GuiBridge {
 
     this.emit({ type: "ready", version: VERSION, demo: this.options.demo });
     this.emit({ type: "theme", theme: controller.state.config.theme });
+    this.emit({
+      type: "bookmarks",
+      bookmarks: controller.state.bookmarks.map((b, index) => ({ index, name: b.name, address: b.address })),
+    });
     this.pushState();
   }
 
