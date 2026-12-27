@@ -1153,13 +1153,21 @@ function initSplitters(): void {
   const vSplit = $("v-splitter");
   const treePane = $("tree-pane");
   const topSplit = $("ts-top-split");
+  const savedTreePct = Number(localStorage.getItem("tuim:treeWidthPct"));
+  if (Number.isFinite(savedTreePct) && savedTreePct >= 18 && savedTreePct <= 78) {
+    treePane.style.width = `${savedTreePct}%`;
+  }
   vSplit.addEventListener("mousedown", (e) => {
     e.preventDefault();
     vSplit.classList.add("dragging");
     const onMove = (ev: MouseEvent) => {
-      const totalW = topSplit.getBoundingClientRect().width;
-      const w = Math.max(220, Math.min(totalW - 240, ev.clientX));
-      treePane.style.width = `${w}px`;
+      const rect = topSplit.getBoundingClientRect();
+      const totalW = rect.width;
+      if (totalW <= 0) return;
+      const w = Math.max(220, Math.min(totalW - 240, ev.clientX - rect.left));
+      const pct = Math.max(18, Math.min(78, (w / totalW) * 100));
+      treePane.style.width = `${pct.toFixed(2)}%`;
+      localStorage.setItem("tuim:treeWidthPct", pct.toFixed(2));
     };
     const onUp = () => {
       vSplit.classList.remove("dragging");
@@ -1173,15 +1181,23 @@ function initSplitters(): void {
   const hSplit = $("h-splitter");
   const chatPane = $("chat-pane");
   const workspace = $("ts-workspace");
+  const savedChatPct = Number(localStorage.getItem("tuim:chatHeightPct"));
+  if (Number.isFinite(savedChatPct) && savedChatPct >= 15 && savedChatPct <= 65) {
+    chatPane.style.height = `${savedChatPct}%`;
+  }
   hSplit.addEventListener("mousedown", (e) => {
     e.preventDefault();
     hSplit.classList.add("dragging");
     const startY = e.clientY;
     const startH = chatPane.getBoundingClientRect().height;
-    const maxH = workspace.getBoundingClientRect().height * 0.65;
     const onMove = (ev: MouseEvent) => {
+      const totalH = workspace.getBoundingClientRect().height;
+      if (totalH <= 0) return;
+      const maxH = totalH * 0.65;
       const h = Math.max(120, Math.min(maxH, startH - (ev.clientY - startY)));
-      chatPane.style.height = `${h}px`;
+      const pct = Math.max(15, Math.min(65, (h / totalH) * 100));
+      chatPane.style.height = `${pct.toFixed(2)}%`;
+      localStorage.setItem("tuim:chatHeightPct", pct.toFixed(2));
     };
     const onUp = () => {
       hSplit.classList.remove("dragging");
