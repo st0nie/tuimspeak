@@ -243,7 +243,10 @@ html, body {
   align-items: stretch;
   flex: 1;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
+.server-tabs::-webkit-scrollbar { display: none; }
 
 .server-tab {
   display: inline-flex;
@@ -656,7 +659,11 @@ html, body {
   background: var(--content-secondary);
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  flex-shrink: 0;
 }
+.chat-tabs::-webkit-scrollbar { display: none; }
 
 .chat-tab {
   display: inline-flex;
