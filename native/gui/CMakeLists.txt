@@ -37,7 +37,7 @@ set_source_files_properties(src/platform_mac.mm PROPERTIES
 
 ultralight_copy_runtime_files(TuimSpeak)
 
-# Copy macOS AppIcon.icns into TuimSpeak.app/Contents/Resources/
+# Copy macOS AppIcon.icns & Assets.car into TuimSpeak.app/Contents/Resources/
 set(APP_ICON_ICNS "${CMAKE_CURRENT_SOURCE_DIR}/resources/AppIcon.icns")
 if(EXISTS "${APP_ICON_ICNS}")
   add_custom_command(TARGET TuimSpeak POST_BUILD
@@ -45,6 +45,15 @@ if(EXISTS "${APP_ICON_ICNS}")
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "${APP_ICON_ICNS}"
       "$<TARGET_BUNDLE_CONTENT_DIR:TuimSpeak>/Resources/AppIcon.icns"
+  )
+endif()
+set(APP_ASSETS_CAR "${CMAKE_CURRENT_SOURCE_DIR}/resources/Assets.car")
+if(EXISTS "${APP_ASSETS_CAR}")
+  add_custom_command(TARGET TuimSpeak POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:TuimSpeak>/Resources"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${APP_ASSETS_CAR}"
+      "$<TARGET_BUNDLE_CONTENT_DIR:TuimSpeak>/Resources/Assets.car"
   )
 endif()
 

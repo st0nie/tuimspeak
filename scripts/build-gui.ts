@@ -22,9 +22,10 @@ function run(cmd: string, args: string[]) {
   if (res.status !== 0) process.exit(res.status ?? 1);
 }
 
-// 1. Ensure macOS AppIcon.icns exists and build web frontend assets
+// 1. Ensure macOS AppIcon.icns & Assets.car exist and build web frontend assets
 const icnsSrc = join(guiSrc, "resources", "AppIcon.icns");
-if (!existsSync(icnsSrc)) {
+const carSrc = join(guiSrc, "resources", "Assets.car");
+if (!existsSync(icnsSrc) || !existsSync(carSrc)) {
   run("bun", ["run", join(root, "scripts", "build-icon.ts")]);
 }
 run("bun", ["run", join(root, "scripts", "build-ui.ts")]);
@@ -47,6 +48,9 @@ mkdirSync(bundleAssets, { recursive: true });
 cpSync(join(root, "gui", "dist"), bundleAssets, { recursive: true });
 if (existsSync(icnsSrc)) {
   copyFileSync(icnsSrc, join(bundleResources, "AppIcon.icns"));
+}
+if (existsSync(carSrc)) {
+  copyFileSync(carSrc, join(bundleResources, "Assets.car"));
 }
 
 console.log(`Built Ultralight app bundle -> ${join(guiBuild, "TuimSpeak.app")}`);

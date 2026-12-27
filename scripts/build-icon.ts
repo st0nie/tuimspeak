@@ -137,6 +137,75 @@ app.run()
   const icns = spawnSync("iconutil", ["-c", "icns", iconset, "-o", icnsOut], { stdio: "inherit" });
   if (icns.status !== 0) process.exit(icns.status ?? 1);
   console.log(`Generated macOS icon -> ${icnsOut}`);
+
+  // Also compile modern macOS Assets.car via Xcode actool so macOS Control Center & Tahoe Liquid Glass resolve AppIcon cleanly.
+  const actoolCheck = spawnSync("xcrun", ["--find", "actool"], { stdio: "pipe" });
+  if (actoolCheck.status === 0) {
+    const xcassets = join(work, "Assets.xcassets");
+    const appiconset = join(xcassets, "AppIcon.appiconset");
+    mkdirSync(appiconset, { recursive: true });
+    const entries = [
+      { size: "16x16", scale: "1x", file: "icon_16x16.png" },
+      { size: "16x16", scale: "2x", file: "icon_16x16@2x.png" },
+      { size: "32x32", scale: "1x", file: "icon_32x32.png" },
+      { size: "32x32", scale: "2x", file: "icon_32x32@2x.png" },
+      { size: "128x128", scale: "1x", file: "icon_128x128.png" },
+      { size: "128x128", scale: "2x", file: "icon_128x128@2x.png" },
+      { size: "256x256", scale: "1x", file: "icon_256x256.png" },
+      { size: "256x256", scale: "2x", file: "icon_256x256@2x.png" },
+      { size: "512x512", scale: "1x", file: "icon_512x512.png" },
+      { size: "512x512", scale: "2x", file: "icon_512x512@2x.png" },
+    ];
+    for (const e of entries) {
+      const cp = spawnSync("cp", [join(iconset, e.file), join(appiconset, e.file)]);
+      if (cp.status !== 0) process.exit(cp.status ?? 1);
+    }
+    writeFileSync(
+      join(xcassets, "Contents.json"),
+      JSON.stringify({ info: { author: "xcode", version: 1 } }, null, 2),
+    );
+    writeFileSync(
+      join(appiconset, "Contents.json"),
+      JSON.stringify(
+        {
+          images: entries.map((e) => ({
+            filename: e.file,
+            idiom: "mac",
+            scale: e.scale,
+            size: e.size,
+          })),
+          info: { author: "xcode", version: 1 },
+        },
+        null,
+        2,
+      ),
+    );
+    const resDir = join(root, "native", "gui", "resources");
+    const partialPlist = join(work, "partial.plist");
+    const actool = spawnSync(
+      "xcrun",
+      [
+        "actool",
+        "--compile",
+        resDir,
+        "--platform",
+        "macosx",
+        "--minimum-deployment-target",
+        "13.0",
+        "--app-icon",
+        "AppIcon",
+        "--output-partial-info-plist",
+        partialPlist,
+        xcassets,
+      ],
+      { stdio: "inherit" },
+    );
+    if (actool.status !== 0) {
+      console.warn("Warning: actool failed; continuing with AppIcon.icns only");
+    } else {
+      console.log(`Generated macOS asset catalog -> ${join(resDir, "Assets.car")}`);
+    }
+  }
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
