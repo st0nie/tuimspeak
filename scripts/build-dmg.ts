@@ -143,14 +143,11 @@ app.run()
     copyFileSync(icnsSrc, join(volRoot, ".VolumeIcon.icns"));
   }
 
-  // Detach any previously mounted TuimSpeak volume with the same name
-  run("hdiutil", ["detach", `/Volumes/${volName}`, "-force"], true);
-
   // 3. Create writable UDRW image so Finder can write .DS_Store layout metadata
   console.log(`\n==> Creating writable DMG staging image...`);
   run("hdiutil", ["create", "-volname", volName, "-srcfolder", volRoot, "-ov", "-format", "UDRW", "-fs", "HFS+", rwDmg]);
 
-  // 4. Mount and configure Finder window layout via AppleScript
+  // 4. Mount at a unique mountpoint so we never collide with or detach a user-mounted DMG
   const attachOut = run("hdiutil", ["attach", "-readwrite", "-noverify", "-noautoopen", rwDmg]);
   const mountMatch = attachOut.match(/\/Volumes\/[^\n\r]+/);
   mountPoint = mountMatch ? mountMatch[0].trim() : `/Volumes/${volName}`;
