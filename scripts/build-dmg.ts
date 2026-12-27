@@ -74,9 +74,11 @@ const rwDmg = join(stage, "TuimSpeak-rw.dmg");
 let mountPoint = "";
 
 try {
-  // 1. Render crisp 640x400 DMG background PNG via WebKit
+  // 1. Render both 1x (640x400) and 2x Retina (1280x800) PNGs via WebKit, then merge into HiDPI TIFF for Finder
   const bgSvgPath = join(stage, "bg.svg");
-  const bgPngPath = join(stage, "bg.png");
+  const bg1xPath = join(stage, "bg.png");
+  const bg2xPath = join(stage, "bg@2x.png");
+  const bgTiffPath = join(stage, "bg.tiff");
   const swiftFile = join(stage, "render_bg.swift");
   writeFileSync(bgSvgPath, bgSvg);
   writeFileSync(
@@ -88,36 +90,42 @@ import WebKit
 let args = CommandLine.arguments
 let svg = try String(contentsOfFile: args[1], encoding: .utf8)
 let outPath = args[2]
+let pxW = Int(args[3])!
+let pxH = Int(args[4])!
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 
 class R: NSObject, WKNavigationDelegate {
   let wv: WKWebView
   let out: String
-  init(_ out: String) {
+  let w: Int
+  let h: Int
+  init(_ out: String, _ w: Int, _ h: Int) {
     self.out = out
-    self.wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
+    self.w = w
+    self.h = h
+    self.wv = WKWebView(frame: NSRect(x: 0, y: 0, width: w, height: h))
     super.init()
     wv.navigationDelegate = self
   }
   func start(_ svg: String) {
-    let html = "<!DOCTYPE html><html><head><style>html,body{margin:0;padding:0;width:640px;height:400px;overflow:hidden;}svg{display:block;width:640px;height:400px;}</style></head><body>\\(svg)</body></html>"
+    let html = "<!DOCTYPE html><html><head><style>html,body{margin:0;padding:0;width:\\(w)px;height:\\(h)px;overflow:hidden;}svg{display:block;width:\\(w)px;height:\\(h)px;}</style></head><body>\\(svg)</body></html>"
     wv.loadHTMLString(html, baseURL: nil)
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
       let cfg = WKSnapshotConfiguration()
-      cfg.rect = CGRect(x: 0, y: 0, width: 640, height: 400)
-      cfg.snapshotWidth = 640
+      cfg.rect = CGRect(x: 0, y: 0, width: self.w, height: self.h)
+      cfg.snapshotWidth = NSNumber(value: self.w)
       webView.takeSnapshot(with: cfg) { img, _ in
         guard let img = img, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-              let ctxRep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 640, pixelsHigh: 400, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+              let ctxRep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: self.w, pixelsHigh: self.h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
         else { exit(1) }
-        ctxRep.size = NSSize(width: 640, height: 400)
+        ctxRep.size = NSSize(width: self.w, height: self.h)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: ctxRep)
         NSGraphicsContext.current?.imageInterpolation = .high
-        rep.draw(in: NSRect(x: 0, y: 0, width: 640, height: 400))
+        rep.draw(in: NSRect(x: 0, y: 0, width: self.w, height: self.h))
         NSGraphicsContext.restoreGraphicsState()
         guard let png = ctxRep.representation(using: .png, properties: [:]) else { exit(1) }
         try! png.write(to: URL(fileURLWithPath: self.out))
@@ -126,19 +134,23 @@ class R: NSObject, WKNavigationDelegate {
     }
   }
 }
-let r = R(outPath)
+let r = R(outPath, pxW, pxH)
 r.start(svg)
 app.run()
 `,
   );
-  run("swift", [swiftFile, bgSvgPath, bgPngPath]);
+  run("swift", [swiftFile, bgSvgPath, bg1xPath, "640", "400"]);
+  run("swift", [swiftFile, bgSvgPath, bg2xPath, "1280", "800"]);
+  // Set 144 DPI on @2x PNG and combine into an Apple HiDPI multi-resolution TIFF
+  run("sips", ["-s", "dpiHeight", "144", "-s", "dpiWidth", "144", bg2xPath]);
+  run("tiffutil", ["-cathidpicheck", bg1xPath, bg2xPath, "-out", bgTiffPath]);
 
-  // 2. Stage DMG contents: TuimSpeak.app, Applications symlink, .background/bg.png, .VolumeIcon.icns
+  // 2. Stage DMG contents: TuimSpeak.app, Applications symlink, .background/bg.tiff, .VolumeIcon.icns
   const volRoot = join(stage, "src");
   mkdirSync(join(volRoot, ".background"), { recursive: true });
   cpSync(appSrc, join(volRoot, "TuimSpeak.app"), { recursive: true });
   symlinkSync("/Applications", join(volRoot, "Applications"));
-  copyFileSync(bgPngPath, join(volRoot, ".background", "bg.png"));
+  copyFileSync(bgTiffPath, join(volRoot, ".background", "bg.tiff"));
   if (existsSync(icnsSrc)) {
     copyFileSync(icnsSrc, join(volRoot, ".VolumeIcon.icns"));
   }
@@ -171,7 +183,7 @@ tell application "Finder"
     set arrangement of viewOptions to not arranged
     set icon size of viewOptions to 116
     set text size of viewOptions to 13
-    set background picture of viewOptions to file ".background:bg.png"
+    set background picture of viewOptions to file ".background:bg.tiff"
     set position of item "TuimSpeak.app" of container window to {170, 186}
     set position of item "Applications" of container window to {470, 186}
     close
