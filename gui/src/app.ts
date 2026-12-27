@@ -28,6 +28,16 @@ interface ContextMenuItem {
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
+// Crisp TeamSpeak 3 style inline SVG glyphs
+const SVG_SERVER = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="2.5" width="11" height="4.2" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="2.5" y="9.3" width="11" height="4.2" rx="1.2" stroke="currentColor" stroke-width="1.3"/><circle cx="5" cy="4.6" r=".8" fill="currentColor"/><circle cx="5" cy="11.4" r=".8" fill="currentColor"/></svg>`;
+const SVG_CHANNEL = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.8 4.2a1.6 1.6 0 0 1 1.6-1.6h7.2a1.6 1.6 0 0 1 1.6 1.6v5.2a1.6 1.6 0 0 1-1.6 1.6H6.2l-2.6 2.1v-2.1h-.2a.6.6 0 0 1-.6-.6V4.2Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>`;
+const SVG_CHANNEL_LOCK = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="7" width="9" height="6.2" rx="1.4" stroke="#d9822b" stroke-width="1.3"/><path d="M5.6 7V5.4a2.4 2.4 0 0 1 4.8 0V7" stroke="#d9822b" stroke-width="1.3" stroke-linecap="round"/></svg>`;
+const SVG_MIC_MUTED = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="5.6" y="2.3" width="4.8" height="7" rx="2.4" stroke="currentColor" stroke-width="1.4"/><path d="M3.6 7.8a4.4 4.4 0 0 0 8.8 0M2.6 2.6l10.8 10.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+const SVG_SPK_MUTED = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 6.2h2.3l3.2-2.7v9L5.3 9.8H3a.7.7 0 0 1-.7-.7V6.9a.7.7 0 0 1 .7-.7Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M11 6l3 4M14 6l-3 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+const SVG_AWAY = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.3" stroke="currentColor" stroke-width="1.4"/><path d="M8 5v3l2 1.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+const SVG_CC = `<svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6 4.2 13.6l.7-4.3-3.1-3 4.3-.6L8 1.8Z"/></svg>`;
+const SVG_WHISPER = `<svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M2 8h2l1.6-4 2 8 2-6 1.4 2H14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
 let state: AppViewState | null = null;
 let currentModal: ModalSpec | null = null;
 let micAuthStatus = window.tsNative?.micPermissionStatus() ?? "authorized";
@@ -85,7 +95,7 @@ function renderCurrentModal(): void {
   renderModal(win, currentModal, state, dialogCallbacks);
 }
 
-// ---- Context Menu ----
+// ---- Context Menus ----
 
 function showContextMenu(x: number, y: number, title: string, items: ContextMenuItem[]): void {
   const menu = $("context-menu");
@@ -136,6 +146,18 @@ function moveOrAskPassword(sess: SessionViewState, clientId: number, channel: Ch
   }
 }
 
+function openBookmarksQuickMenu(x: number, y: number): void {
+  if (!state) return;
+  const hasSession = state.sessionIds.length > 0;
+  const items: ContextMenuItem[] = state.bookmarks.map((b, i) => ({
+    label: `${b.name} (${b.address})`,
+    action: () => send("connectBookmark", { index: i, replaceActive: hasSession }),
+  }));
+  if (items.length === 0) items.push({ label: "No saved bookmarks", disabled: true });
+  items.push({ sep: true }, { label: "Manage Bookmarks…", action: () => openModal({ kind: "bookmarks" }) });
+  showContextMenu(x, y, "Bookmarks", items);
+}
+
 function openServerContextMenu(x: number, y: number, sess: SessionViewState): void {
   const connected = sess.status === "connected";
   showContextMenu(x, y, sess.server?.serverName || sess.label, [
@@ -152,7 +174,7 @@ function openServerContextMenu(x: number, y: number, sess: SessionViewState): vo
       },
     },
     {
-      label: "Complaints…",
+      label: "Complaints List…",
       disabled: !connected,
       action: () => {
         send("requestComplaints", { sessionId: sess.id });
@@ -167,7 +189,7 @@ function openServerContextMenu(x: number, y: number, sess: SessionViewState): vo
         openModal({ kind: "offlineMessages", sessionId: sess.id });
       },
     },
-    { label: "Edit Server…", disabled: !connected, action: () => openModal({ kind: "editServer", sessionId: sess.id }) },
+    { label: "Edit Virtual Server…", disabled: !connected, action: () => openModal({ kind: "editServer", sessionId: sess.id }) },
     { label: "ServerQuery Login…", disabled: !connected, action: () => openModal({ kind: "queryLogin", sessionId: sess.id }) },
     { sep: true },
     { label: "Reconnect", disabled: sess.status !== "disconnected", action: () => send("reconnect", { sessionId: sess.id }) },
@@ -179,14 +201,14 @@ function openChannelContextMenu(x: number, y: number, sess: SessionViewState, ch
   const ownCh = sess.snapshot?.clients.find((c) => c.id === sess.snapshot?.ownClientId)?.channel;
   const isWhisper = sess.whisperTargets.channels.includes(channel.id);
   const items: ContextMenuItem[] = [
-    { label: "Join Channel", disabled: channel.id === ownCh, action: () => joinOrAskPassword(sess, channel) },
+    { label: "Switch to Channel", disabled: channel.id === ownCh, action: () => joinOrAskPassword(sess, channel) },
   ];
   if (hasChildren) {
-    items.push({ label: expanded ? "Collapse" : "Expand", action: () => send("toggleCollapsed", { sessionId: sess.id, channelId: channel.id }) });
+    items.push({ label: expanded ? "Collapse Subchannels" : "Expand Subchannels", action: () => send("toggleCollapsed", { sessionId: sess.id, channelId: channel.id }) });
   }
   items.push(
     {
-      label: "Channel Files…",
+      label: "Open File Browser…",
       action: () => {
         send("listFiles", { sessionId: sess.id, channelId: channel.id, path: "/" });
         openModal({ kind: "files", sessionId: sess.id, channelId: channel.id });
@@ -220,8 +242,8 @@ function openClientContextMenu(x: number, y: number, sess: SessionViewState, cli
           }),
       },
       sess.away
-        ? { label: "Clear Away", action: () => send("setAway", { sessionId: sess.id, message: null }) }
-        : { label: "Set Away…", action: () => openModal({ kind: "away" }) },
+        ? { label: "Clear Away Status", action: () => send("setAway", { sessionId: sess.id, message: null }) }
+        : { label: "Set Away Status…", action: () => openModal({ kind: "away" }) },
       { label: state.micMuted ? "Unmute Microphone" : "Mute Microphone", action: () => send("toggleMic") },
       { sep: true },
       { label: "Copy Nickname", action: () => window.tsNative?.copyText(client.name) },
@@ -236,9 +258,9 @@ function openClientContextMenu(x: number, y: number, sess: SessionViewState, cli
   const blocking = state.config.blockWhispers;
 
   showContextMenu(x, y, client.name, [
-    { label: "Private Chat", action: () => send("openPrivateChat", { sessionId: sess.id, clientId: client.id }) },
+    { label: "Open Text Chat", action: () => send("openPrivateChat", { sessionId: sess.id, clientId: client.id }) },
     {
-      label: "Poke…",
+      label: "Poke Client…",
       action: () =>
         openModal({
           kind: "prompt",
@@ -250,8 +272,8 @@ function openClientContextMenu(x: number, y: number, sess: SessionViewState, cli
         }),
     },
     { sep: true },
-    { label: `Volume… (${Math.round(vol * 100)}%)`, action: () => openModal({ kind: "volume", sessionId: sess.id, clientId: client.id }) },
-    { label: vol === 0 ? "Unmute Locally" : "Mute Locally", action: () => send("setVolume", { uid: client.uid, volume: vol === 0 ? 1 : 0 }) },
+    { label: `Change Volume… (${Math.round(vol * 100)}%)`, action: () => openModal({ kind: "volume", sessionId: sess.id, clientId: client.id }) },
+    { label: vol === 0 ? "Unmute Client" : "Mute Client", action: () => send("setVolume", { uid: client.uid, volume: vol === 0 ? 1 : 0 }) },
     {
       label: isWhisper ? "Remove from Whisper List" : "Add to Whisper List",
       action: () => send("toggleWhisperTarget", { sessionId: sess.id, kind: "client", id: client.id }),
@@ -270,12 +292,12 @@ function openClientContextMenu(x: number, y: number, sess: SessionViewState, cli
       },
     },
     { label: "Move to Channel…", action: () => openModal({ kind: "movePicker", sessionId: sess.id, clientId: client.id }) },
-    { label: "Kick from Channel…", action: () => openModal({ kind: "kick", sessionId: sess.id, clientId: client.id, from: "channel" }) },
-    { label: "Kick from Server…", action: () => openModal({ kind: "kick", sessionId: sess.id, clientId: client.id, from: "server" }) },
-    { label: "Ban…", action: () => openModal({ kind: "ban", sessionId: sess.id, clientId: client.id }) },
+    { label: "Kick Client from Channel…", action: () => openModal({ kind: "kick", sessionId: sess.id, clientId: client.id, from: "channel" }) },
+    { label: "Kick Client from Server…", action: () => openModal({ kind: "kick", sessionId: sess.id, clientId: client.id, from: "server" }) },
+    { label: "Ban Client…", action: () => openModal({ kind: "ban", sessionId: sess.id, clientId: client.id }) },
     { sep: true },
     {
-      label: "Server Groups…",
+      label: "Set Server Groups…",
       disabled: client.databaseId === 0,
       action: () => {
         send("requestServerGroups", { sessionId: sess.id });
@@ -283,7 +305,7 @@ function openClientContextMenu(x: number, y: number, sess: SessionViewState, cli
       },
     },
     {
-      label: "Channel Group…",
+      label: "Set Channel Group…",
       disabled: client.databaseId === 0,
       action: () => {
         send("requestChannelGroups", { sessionId: sess.id });
@@ -308,10 +330,10 @@ function openWhisperContextMenu(x: number, y: number, sess: SessionViewState): v
   }
   for (const id of sess.whisperTargets.clients) {
     const name = sess.snapshot?.clients.find((c) => c.id === id)?.name ?? `#${id}`;
-    items.push({ label: `Remove user: ${name}`, action: () => send("toggleWhisperTarget", { sessionId: sess.id, kind: "client", id }) });
+    items.push({ label: `Remove client: ${name}`, action: () => send("toggleWhisperTarget", { sessionId: sess.id, kind: "client", id }) });
   }
   if (items.length === 0) {
-    items.push({ label: "Whisper list is empty (right-click channels or users to add)", disabled: true });
+    items.push({ label: "Whisper list empty (right-click channels or clients to add)", disabled: true });
   } else {
     items.push(
       { sep: true },
@@ -322,32 +344,19 @@ function openWhisperContextMenu(x: number, y: number, sess: SessionViewState): v
   showContextMenu(x, y, "Whisper List", items);
 }
 
-// ---- Fast 15Hz Voice Meter Updater (no full DOM re-render) ----
+// ---- Fast 15Hz Voice Meter Updater (zero full DOM re-render) ----
 
 function updateVoiceMeters(voice: VoiceTelemetry): void {
-  const gateBadge = $("dock-gate-badge");
-  const agcBadge = $("dock-agc-badge");
+  const gateDot = $("dock-gate-dot");
   const dbEl = $("dock-db");
   const fill = $("dock-fill");
-  const fillRaw = $("dock-fill-raw");
   const noiseFloor = $("dock-noise-floor");
   const threshold = $("dock-threshold");
 
   const open = voice.gateOpen || voice.talking;
-  gateBadge.textContent = voice.talking ? "TX OPEN" : open ? "GATE OPEN" : "GATE CLOSED";
-  gateBadge.classList.toggle("open", open);
-
-  if (state?.config.autoVolume) {
-    agcBadge.textContent = `AGC ${voice.gain.toFixed(1)}×`;
-    agcBadge.classList.remove("hidden");
-  } else {
-    agcBadge.textContent = `GAIN ${voice.gain.toFixed(1)}×`;
-    agcBadge.classList.remove("hidden");
-  }
-
+  gateDot.classList.toggle("open", open);
   dbEl.textContent = `${rmsToDb(voice.level).toFixed(0)} dB`;
   fill.style.width = `${rmsToMeterPct(voice.level).toFixed(1)}%`;
-  fillRaw.style.width = `${rmsToMeterPct(voice.rawLevel).toFixed(1)}%`;
   noiseFloor.style.width = `${rmsToMeterPct(voice.noiseFloor).toFixed(1)}%`;
   threshold.style.left = `${rmsToMeterPct(voice.effectiveThreshold).toFixed(1)}%`;
 
@@ -356,181 +365,182 @@ function updateVoiceMeters(voice: VoiceTelemetry): void {
   }
 }
 
-// ---- Main UI Rendering ----
+// ---- Toolbar, Server Tabs & Minimal Footer ----
 
-function renderTitlebar(s: AppViewState): void {
+function renderToolbarAndTabs(s: AppViewState): void {
   $("active-identity-label").textContent = s.config.defaultIdentity || "default";
 
+  const micBtn = $("btn-mic");
+  micBtn.classList.toggle("muted", s.micMuted);
+  micBtn.querySelector(".ic-on")?.classList.toggle("hidden", s.micMuted);
+  micBtn.querySelector(".ic-off")?.classList.toggle("hidden", !s.micMuted);
+  micBtn.title = s.micMuted ? "Unmute Microphone (Ctrl+X)" : "Mute Microphone (Ctrl+X)";
+
+  const spkBtn = $("btn-speaker");
+  spkBtn.classList.toggle("muted", s.speakerMuted);
+  spkBtn.querySelector(".ic-on")?.classList.toggle("hidden", s.speakerMuted);
+  spkBtn.querySelector(".ic-off")?.classList.toggle("hidden", !s.speakerMuted);
+  spkBtn.title = s.speakerMuted ? "Unmute Speakers (Ctrl+D)" : "Mute Speakers (Ctrl+D)";
+
+  const sess = activeSession();
+  $("btn-away").classList.toggle("away-active", Boolean(sess?.away));
+
+  const talkBtn = $("btn-talk");
+  talkBtn.classList.toggle("active", s.talking || s.toggled);
+  const mode = s.config.talkMode;
+  talkBtn.querySelector(".label")!.textContent =
+    mode === "ptt"
+      ? `PTT (${s.config.pttKey.toUpperCase()})`
+      : mode === "toggle"
+        ? s.toggled
+          ? "TX On"
+          : "Talk"
+        : s.talking
+          ? "Talking"
+          : "Talk";
+
+  const wCount = sess ? sess.whisperTargets.channels.length + sess.whisperTargets.clients.length : 0;
+  const wBtn = $("btn-whisper");
+  wBtn.classList.toggle("whisper-active", Boolean(s.whisperHeld || sess?.whisperLocked));
+  wBtn.querySelector(".label")!.textContent = wCount > 0 ? `Whisper (${wCount})` : "Whisper";
+
+  // Server Tab Strip (only shown when ≥ 1 server is open)
+  const tabbar = $("server-tabbar");
   const tabsEl = $("server-tabs");
-  tabsEl.innerHTML = s.sessionIds
-    .map((id) => {
-      const sess = s.sessions[id];
-      if (!sess) return "";
-      const active = id === s.activeId;
-      const unread = sess.tabs.reduce((sum, t) => sum + t.unread, 0);
-      return `
-        <div class="server-tab ${active ? "active" : ""}" data-sid="${esc(id)}">
-          <span class="status-dot ${sess.status}"></span>
-          <span>${esc(sess.label)}</span>
-          ${unread > 0 ? `<span class="unread-badge">${unread}</span>` : ""}
-          <span class="tab-close" data-close-sid="${esc(id)}" title="Disconnect">×</span>
-        </div>`;
-    })
-    .join("");
-
-  tabsEl.querySelectorAll<HTMLElement>("[data-sid]").forEach((el) => {
-    el.addEventListener("click", (e) => {
-      if ((e.target as HTMLElement).closest("[data-close-sid]")) return;
-      send("setActive", { sessionId: el.dataset.sid });
-    });
-    el.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      const sess = s.sessions[el.dataset.sid!];
-      if (sess) openServerContextMenu(e.clientX, e.clientY, sess);
-    });
-  });
-
-  tabsEl.querySelectorAll<HTMLElement>("[data-close-sid]").forEach((el) =>
-    el.addEventListener("click", (e) => {
-      e.stopPropagation();
-      send("closeSession", { sessionId: el.dataset.closeSid });
-    }),
-  );
-
-  const active = activeSession();
-  const statsEl = $("conn-stats");
-  if (active?.serverInfo) {
-    statsEl.textContent = `${Math.round(active.serverInfo.pingMs)} ms · ${active.serverInfo.packetLossPercent.toFixed(1)}% loss`;
-  } else if (active) {
-    statsEl.textContent = active.status;
+  if (s.sessionIds.length === 0) {
+    tabbar.classList.add("hidden");
   } else {
-    statsEl.textContent = s.demo ? "Demo Mode" : "";
+    tabbar.classList.remove("hidden");
+    tabsEl.innerHTML = s.sessionIds
+      .map((id) => {
+        const ss = s.sessions[id];
+        if (!ss) return "";
+        const active = id === s.activeId;
+        const unread = ss.tabs.reduce((sum, t) => sum + t.unread, 0);
+        return `
+          <div class="server-tab ${active ? "active" : ""}" data-sid="${esc(id)}">
+            <span class="status-dot ${ss.status}"></span>
+            <span class="tab-label">${esc(ss.label)}</span>
+            ${unread > 0 ? `<span class="unread-badge">${unread}</span>` : ""}
+            <span class="tab-close" data-close-sid="${esc(id)}" title="Disconnect">×</span>
+          </div>`;
+      })
+      .join("");
+
+    tabsEl.querySelectorAll<HTMLElement>("[data-sid]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if ((e.target as HTMLElement).closest("[data-close-sid]")) return;
+        send("setActive", { sessionId: el.dataset.sid });
+      });
+      el.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        const ss = s.sessions[el.dataset.sid!];
+        if (ss) openServerContextMenu(e.clientX, e.clientY, ss);
+      });
+    });
+
+    tabsEl.querySelectorAll<HTMLElement>("[data-close-sid]").forEach((el) =>
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        send("closeSession", { sessionId: el.dataset.closeSid });
+      }),
+    );
   }
+
+  // Minimal macOS Status Footer
+  const footerLeft = $("footer-status");
+  if (!sess) {
+    footerLeft.innerHTML = `<span class="status-dot disconnected"></span><span>${s.demo ? "Demo Mode" : "Not Connected"}</span>`;
+  } else if (sess.serverInfo) {
+    footerLeft.innerHTML = `<span class="status-dot ${sess.status}"></span><span>${esc(sess.server?.serverName || sess.label)} · ${Math.round(sess.serverInfo.pingMs)} ms · ${sess.serverInfo.packetLossPercent.toFixed(1)}% loss</span>`;
+  } else {
+    footerLeft.innerHTML = `<span class="status-dot ${sess.status}"></span><span>${esc(sess.statusText)}</span>`;
+  }
+
+  const devEl = $("dock-device");
+  devEl.textContent = s.audio.state === "ready" ? s.audio.output || "CoreAudio" : s.audio.message || s.audio.state;
+
+  updateVoiceMeters(s.voice);
 }
 
-function renderWelcome(s: AppViewState): void {
-  const view = $("welcome-view");
-  const identities = s.identities.length > 0 ? s.identities : [{ name: "default", exists: false, preview: "", size: 0, modifiedAt: 0 }];
-  const selectedId = s.config.defaultIdentity || "default";
+// ---- Clean macOS Empty State ----
 
-  // Don't clobber the quick-login form if the user is currently typing inside it!
-  if (view.querySelector("#quick-login-form") && document.activeElement?.closest("#quick-login-form")) {
-    return;
-  }
+function renderEmptyView(s: AppViewState): void {
+  const emptyEl = $("empty-view");
+  const bookmarks = s.bookmarks.slice(0, 6);
 
-  view.innerHTML = `
-    <div class="welcome-card">
-      <div class="welcome-hero">
-        <div>
-          <h1>TuimSpeak for macOS</h1>
-          <p>Native Ultralight TeamSpeak 3 client with Auto Volume (AGC), live level metering, noise gate &amp; full identity management.</p>
-        </div>
-        <div style="display:flex;gap:8px">
-          <button class="btn" id="w-identities">Identities (${identities.length})</button>
-          <button class="btn" id="w-audio">Voice Calibration</button>
-        </div>
+  emptyEl.innerHTML = `
+    <div class="empty-box">
+      <div class="empty-icon">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 0 1 16 0v4a3 3 0 0 1-3 3h-1.5a1.5 1.5 0 0 1-1.5-1.5v-4A1.5 1.5 0 0 1 15.5 12H18a6 6 0 0 0-12 0h2.5A1.5 1.5 0 0 1 10 13.5v4A1.5 1.5 0 0 1 8.5 19H7a3 3 0 0 1-3-3v-4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
       </div>
-
-      <div class="welcome-grid">
-        <form class="welcome-section" id="quick-login-form">
-          <div class="section-title"><span>Quick Server Login</span><span>TS3 / TS6 / TeaSpeak</span></div>
-          <div class="form-row">
-            <label class="form-label">Server Address</label>
-            <input class="input" name="address" placeholder="voice.example.com[:9987] or ts3server://..." required />
-          </div>
-          <div class="form-row-2">
-            <div class="form-row">
-              <label class="form-label">Nickname</label>
-              <input class="input" name="nickname" value="${esc(s.config.nickname)}" required />
-            </div>
-            <div class="form-row">
-              <label class="form-label">Identity Profile</label>
-              <select class="select" name="identityName">
-                ${identities.map((id) => `<option value="${esc(id.name)}" ${id.name === selectedId ? "selected" : ""}>${esc(id.name)}</option>`).join("")}
-              </select>
-            </div>
-          </div>
-          <div class="form-row-2">
-            <div class="form-row">
-              <label class="form-label">Server Password</label>
-              <input class="input" type="password" name="serverPassword" placeholder="Optional" />
-            </div>
-            <div class="form-row">
-              <label class="form-label">Privilege Key / Token</label>
-              <input class="input" name="privilegeKey" placeholder="Optional" />
-            </div>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
-            <label class="check-row"><input type="checkbox" name="saveBookmark" /> Save bookmark</label>
-            <button type="submit" class="btn primary">Connect</button>
-          </div>
-        </form>
-
-        <div class="welcome-section">
-          <div class="section-title">
-            <span>Bookmarks</span>
-            <button class="btn small" id="w-all-connect">Manage…</button>
-          </div>
-          ${
-            s.bookmarks.length === 0
-              ? `<div class="hint-text" style="padding:18px 0">No saved bookmarks yet. Connect to a server with "Save bookmark" checked for one-click login.</div>`
-              : `<div class="bookmark-list">
-                  ${s.bookmarks
-                    .map(
-                      (b, i) => `
-                    <div class="bookmark-row">
-                      <div class="bookmark-meta">
-                        <div class="bookmark-name">${esc(b.name)}</div>
-                        <div class="bookmark-addr">${esc(b.address)}${b.nickname ? ` · ${esc(b.nickname)}` : ""}</div>
-                      </div>
-                      <button class="btn small primary" data-w-bm="${i}">Connect</button>
-                    </div>`,
-                    )
-                    .join("")}
-                </div>`
-          }
-        </div>
+      <h2>Not Connected</h2>
+      <p>Connect to a TeamSpeak 3, TeamSpeak 6, or TeaSpeak server to join a channel.</p>
+      <div class="empty-actions">
+        <button class="btn primary" id="empty-connect">Connect to Server…</button>
+        <button class="btn" id="empty-bookmarks">Bookmarks…</button>
+        <button class="btn" id="empty-prefs">Audio Setup…</button>
       </div>
+      ${
+        bookmarks.length > 0
+          ? `<div class="empty-bookmarks">
+              <div class="empty-bm-header">Bookmarks</div>
+              ${bookmarks
+                .map(
+                  (b, i) => `
+                <div class="empty-bm-row" data-empty-bm="${i}">
+                  <div style="min-width:0;flex:1">
+                    <div style="font-weight:500;font-size:12.5px">${esc(b.name)}</div>
+                    <div class="hint-text">${esc(b.address)}${b.nickname ? ` · ${esc(b.nickname)}` : ""}</div>
+                  </div>
+                  <button class="btn small">Connect</button>
+                </div>`,
+                )
+                .join("")}
+            </div>`
+          : ""
+      }
     </div>
   `;
 
-  view.querySelector("#w-identities")?.addEventListener("click", () => openModal({ kind: "identities" }));
-  view.querySelector("#w-audio")?.addEventListener("click", () => openModal({ kind: "settings", tab: "voice" }));
-  view.querySelector("#w-all-connect")?.addEventListener("click", () => openModal({ kind: "connect" }));
-  view.querySelectorAll<HTMLElement>("[data-w-bm]").forEach((btn) =>
-    btn.addEventListener("click", () => send("connectBookmark", { index: Number(btn.dataset.wBm) })),
+  emptyEl.querySelector("#empty-connect")?.addEventListener("click", () => openModal({ kind: "connect" }));
+  emptyEl.querySelector("#empty-bookmarks")?.addEventListener("click", () => openModal({ kind: "bookmarks" }));
+  emptyEl.querySelector("#empty-prefs")?.addEventListener("click", () => openModal({ kind: "settings", tab: "capture" }));
+  emptyEl.querySelectorAll<HTMLElement>("[data-empty-bm]").forEach((row) =>
+    row.addEventListener("click", () => send("connectBookmark", { index: Number(row.dataset.emptyBm) })),
   );
-  view.querySelector<HTMLFormElement>("#quick-login-form")?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget as HTMLFormElement);
-    send("connect", {
-      address: String(fd.get("address") ?? "").trim(),
-      nickname: String(fd.get("nickname") ?? "").trim(),
-      identityName: String(fd.get("identityName") ?? "default"),
-      serverPassword: String(fd.get("serverPassword") ?? ""),
-      privilegeKey: String(fd.get("privilegeKey") ?? "").trim(),
-      saveBookmark: fd.get("saveBookmark") === "on",
-    });
-  });
 }
 
-function renderTree(s: AppViewState, sess: SessionViewState): void {
+// ---- Channel Tree (Native TeamSpeak 3 Iconography) ----
+
+function renderTree(s: AppViewState, sess: SessionViewState | undefined): void {
   const filterInput = $<HTMLInputElement>("tree-filter");
   const clearBtn = $("tree-filter-clear");
+  const treeEl = $("channel-tree");
+
+  if (!sess) {
+    filterInput.value = "";
+    filterInput.disabled = true;
+    clearBtn.classList.add("hidden");
+    treeEl.innerHTML = `<div class="hint-text" style="padding:14px 8px;text-align:center">No active server</div>`;
+    return;
+  }
+
+  filterInput.disabled = false;
   if (document.activeElement !== filterInput) {
     filterInput.value = sess.filter ?? "";
   }
   clearBtn.classList.toggle("hidden", !sess.filter);
 
-  const treeEl = $("channel-tree");
   if (!sess.snapshot) {
-    treeEl.innerHTML = `<div style="padding:18px 12px;color:var(--text-secondary)">${esc(sess.statusText)}</div>`;
+    treeEl.innerHTML = `<div class="hint-text" style="padding:14px 8px">${esc(sess.statusText)}</div>`;
     return;
   }
 
   const talkSet = new Set(sess.talkers);
   const whisperSet = new Set(sess.whisperers);
   const ownId = sess.snapshot.ownClientId;
+  const ownChannelId = sess.snapshot.clients.find((c) => c.id === ownId)?.channel;
   const sel = sess.selection;
 
   treeEl.innerHTML = sess.tree
@@ -539,7 +549,7 @@ function renderTree(s: AppViewState, sess: SessionViewState): void {
         const selected = sel?.kind === "server";
         return `
           <div class="tree-row server-row ${selected ? "selected" : ""}" data-row="server">
-            <span class="status-dot ${sess.status}"></span>
+            <span class="tree-icon" style="color:var(--accent)">${SVG_SERVER}</span>
             <span class="tree-name">${esc(sess.server?.serverName || sess.label)}</span>
             <span class="tree-count">${sess.snapshot!.serverClientsOnline}/${sess.snapshot!.serverMaxClients || "?"}</span>
           </div>`;
@@ -555,14 +565,15 @@ function renderTree(s: AppViewState, sess: SessionViewState): void {
         }
         const ch = row.channel;
         const selected = sel?.kind === "channel" && sel.id === ch.id;
+        const isOwnChannel = ch.id === ownChannelId;
         const isWhisper = sess.whisperTargets.channels.includes(ch.id);
-        const pad = 8 + (row.depth - 1) * 14;
+        const pad = 6 + (row.depth - 1) * 14;
         return `
-          <div class="tree-row channel-row ${selected ? "selected" : ""}" data-row="channel" data-cid="${ch.id}" style="padding-left:${pad}px">
+          <div class="tree-row channel-row ${selected ? "selected" : ""} ${isOwnChannel ? "own-channel" : ""}" data-row="channel" data-cid="${ch.id}" style="padding-left:${pad}px">
             <span class="tree-chevron" data-toggle-cid="${ch.id}">${row.hasChildren ? (row.expanded ? "▾" : "▸") : ""}</span>
+            <span class="tree-icon" style="color:${isOwnChannel ? "var(--accent)" : "var(--text-muted)"}">${ch.hasPassword ? SVG_CHANNEL_LOCK : SVG_CHANNEL}</span>
             <span class="tree-name">${esc(ch.name)}</span>
-            ${ch.hasPassword ? `<span class="flag-pill">🔒</span>` : ""}
-            ${isWhisper ? `<span class="flag-pill whisper">W</span>` : ""}
+            ${isWhisper ? `<span class="mini-ic purple" title="Whisper target">${SVG_WHISPER}</span>` : ""}
             ${row.clientCount > 0 ? `<span class="tree-count">${row.clientCount}${ch.maxClients ? `/${ch.maxClients}` : ""}</span>` : ""}
           </div>`;
       }
@@ -573,25 +584,32 @@ function renderTree(s: AppViewState, sess: SessionViewState): void {
       const talking = isOwn ? sess.selfTalking : talkSet.has(c.id);
       const whispering = whisperSet.has(c.id);
       const muted = c.inputMuted || c.outputMuted || !c.inputHardwareEnabled;
-      const dotCls = whispering ? "whispering" : talking ? "talking" : c.away ? "away" : muted ? "muted" : "";
+      const orbClasses = [
+        "ts-orb",
+        whispering ? "whispering" : talking ? "talking" : c.away ? "away" : muted ? "muted" : "",
+        c.isChannelCommander ? "cc" : "",
+      ].filter(Boolean).join(" ");
       const vol = s.config.volumes[c.uid];
       const isWhisperTarget = sess.whisperTargets.clients.includes(c.id);
       const pad = 16 + (row.depth - 1) * 14;
+
+      const badges: string[] = [];
+      if (c.isChannelCommander) badges.push(`<span class="mini-ic amber" title="Channel Commander">${SVG_CC}</span>`);
+      if (c.away) badges.push(`<span class="mini-ic amber" title="Away${c.awayMessage ? `: ${esc(c.awayMessage)}` : ""}">${SVG_AWAY}</span>`);
+      if (c.inputMuted || !c.inputHardwareEnabled) badges.push(`<span class="mini-ic red" title="Microphone muted">${SVG_MIC_MUTED}</span>`);
+      if (c.outputMuted) badges.push(`<span class="mini-ic red" title="Speakers muted">${SVG_SPK_MUTED}</span>`);
+      if (isWhisperTarget) badges.push(`<span class="mini-ic purple" title="Whisper target">${SVG_WHISPER}</span>`);
+      if (vol !== undefined && vol !== 1) badges.push(`<span class="mini-vol">${Math.round(vol * 100)}%</span>`);
+
       return `
         <div class="tree-row client-row ${selected ? "selected" : ""}" data-row="client" data-clid="${c.id}" draggable="true" style="padding-left:${pad}px">
-          <span class="client-dot ${dotCls}"></span>
+          <span class="${orbClasses}"></span>
           <span class="tree-name ${isOwn ? "client-self" : ""}">${esc(c.name)}</span>
-          ${c.isChannelCommander ? `<span class="flag-pill cc">CC</span>` : ""}
-          ${c.inputMuted ? `<span class="flag-pill muted">Mic</span>` : ""}
-          ${c.outputMuted ? `<span class="flag-pill muted">Snd</span>` : ""}
-          ${vol !== undefined && vol !== 1 ? `<span class="flag-pill">${vol === 0 ? "0%" : `${Math.round(vol * 100)}%`}</span>` : ""}
-          ${isWhisperTarget ? `<span class="flag-pill whisper">W</span>` : ""}
-          ${c.away ? `<span class="flag-pill away">Away</span>` : ""}
+          ${badges.length > 0 ? `<span class="mini-badges">${badges.join("")}</span>` : ""}
         </div>`;
     })
     .join("");
 
-  // Wire row clicks, double-clicks, context menus, and drag-and-drop
   treeEl.querySelectorAll<HTMLElement>("[data-row]").forEach((rowEl) => {
     const kind = rowEl.dataset.row;
     if (kind === "server") {
@@ -617,7 +635,6 @@ function renderTree(s: AppViewState, sess: SessionViewState): void {
         e.preventDefault();
         if (rowData) openChannelContextMenu(e.clientX, e.clientY, sess, rowData.channel, rowData.hasChildren, rowData.expanded);
       });
-      // Drag-and-drop drop target
       rowEl.addEventListener("dragover", (e) => {
         if (draggingClientId === null) return;
         e.preventDefault();
@@ -655,6 +672,8 @@ function renderTree(s: AppViewState, sess: SessionViewState): void {
   });
 }
 
+// ---- Inspector Panel (Classic TeamSpeak 3 Right Info Pane) ----
+
 function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
   const infoEl = $("info-panel");
   const sel = sess.selection ?? { kind: "server" };
@@ -666,32 +685,43 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
       const ch = sess.snapshot.channels.find((x) => x.id === c.channel)?.name ?? "";
       const ci = sess.clientInfo[c.id];
       const vol = s.config.volumes[c.uid] ?? 1;
+
       infoEl.innerHTML = `
         <div class="info-top">
           <div>
-            <div class="info-title">${esc(c.name)} ${c.country ? `<span class="flag-pill">${esc(c.country)}</span>` : ""} ${isOwn ? `<span class="flag-pill">You</span>` : ""}</div>
+            <div class="info-title">${esc(c.name)}${c.country ? ` <span class="hint-text">(${esc(c.country)})</span>` : ""}${isOwn ? ` <span class="hint-text">· You</span>` : ""}</div>
             <div class="info-subtitle">Channel: ${esc(ch)}${c.away ? ` · Away${c.awayMessage ? `: ${esc(c.awayMessage)}` : ""}` : ""}</div>
           </div>
           <div class="info-actions">
             ${
               isOwn
-                ? `<button class="btn small" id="info-nick">Nickname</button>
+                ? `<button class="btn small" id="info-nick">Change Nickname</button>
                    <button class="btn small" id="info-away">${sess.away ? "Clear Away" : "Set Away"}</button>`
                 : `<button class="btn small" id="info-pm">Chat</button>
                    <button class="btn small" id="info-poke">Poke</button>
-                   <button class="btn small" id="info-vol">Vol ${Math.round(vol * 100)}%</button>
-                   <button class="btn small" id="info-more">More…</button>`
+                   <button class="btn small" id="info-more">Actions…</button>`
             }
           </div>
         </div>
-        <div class="info-metrics">
-          ${ci?.pingMs != null ? `<span class="metric-item">Ping <strong>${Math.round(ci.pingMs)} ms</strong></span>` : ""}
-          ${ci ? `<span class="metric-item">Loss <strong>${ci.packetLossPercent.toFixed(1)}%</strong></span>` : ""}
-          ${ci?.connectedSecs != null ? `<span class="metric-item">Online <strong>${esc(formatDuration(ci.connectedSecs))}</strong></span>` : ""}
-          ${ci?.ip ? `<span class="metric-item">IP <strong>${esc(ci.ip)}</strong></span>` : ""}
-          ${c.uid ? `<span class="metric-item">UID <code>${esc(c.uid)}</code></span>` : ""}
+        ${
+          !isOwn
+            ? `<div class="inline-vol-bar">
+                <span style="color:var(--text-secondary);font-weight:500">Client Volume</span>
+                <input type="range" class="mac-slider" id="inline-user-vol" min="0" max="2" step="0.05" value="${vol}" />
+                <span class="slider-val" id="inline-user-vol-val" style="min-width:44px">${vol === 0 ? "Muted" : `${Math.round(vol * 100)}%`}</span>
+                <button class="btn small" id="inline-user-mute">${vol === 0 ? "Unmute" : "Mute"}</button>
+              </div>`
+            : ""
+        }
+        <div class="info-kv">
+          ${ci?.pingMs != null ? `<div class="kv-pair"><span class="kv-k">Ping</span><span class="kv-v">${Math.round(ci.pingMs)} ms</span></div>` : ""}
+          ${ci ? `<div class="kv-pair"><span class="kv-k">Packet Loss</span><span class="kv-v">${ci.packetLossPercent.toFixed(1)}%</span></div>` : ""}
+          ${ci?.connectedSecs != null ? `<div class="kv-pair"><span class="kv-k">Connected</span><span class="kv-v">${esc(formatDuration(ci.connectedSecs))}</span></div>` : ""}
+          ${ci?.ip ? `<div class="kv-pair"><span class="kv-k">Address</span><span class="kv-v">${esc(ci.ip)}</span></div>` : ""}
+          ${c.uid ? `<div class="kv-pair"><span class="kv-k">UID</span><span class="kv-v" style="font-family:ui-monospace,Menlo,monospace;font-size:11px">${esc(c.uid)}</span></div>` : ""}
         </div>
       `;
+
       infoEl.querySelector("#info-nick")?.addEventListener("click", () =>
         openModal({
           kind: "prompt",
@@ -715,11 +745,19 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
           onSubmit: (v) => send("poke", { sessionId: sess.id, clientId: c.id, message: v }),
         }),
       );
-      infoEl.querySelector("#info-vol")?.addEventListener("click", () => openModal({ kind: "volume", sessionId: sess.id, clientId: c.id }));
       infoEl.querySelector("#info-more")?.addEventListener("click", (e) => {
         const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
         openClientContextMenu(r.left, r.bottom + 4, sess, c);
       });
+      infoEl.querySelector<HTMLInputElement>("#inline-user-vol")?.addEventListener("input", (e) => {
+        const v = Number((e.target as HTMLInputElement).value);
+        const lbl = infoEl.querySelector("#inline-user-vol-val");
+        if (lbl) lbl.textContent = v === 0 ? "Muted" : `${Math.round(v * 100)}%`;
+        send("setVolume", { uid: c.uid, volume: v });
+      });
+      infoEl.querySelector("#inline-user-mute")?.addEventListener("click", () =>
+        send("setVolume", { uid: c.uid, volume: vol === 0 ? 1 : 0 }),
+      );
       return;
     }
   }
@@ -731,14 +769,19 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
       infoEl.innerHTML = `
         <div class="info-top">
           <div>
-            <div class="info-title">${esc(ch.name)} ${ch.hasPassword ? `<span class="flag-pill">🔒 Password</span>` : ""}</div>
-            <div class="info-subtitle">${ch.topic ? esc(ch.topic) : `Codec: ${esc(ch.codec || "Opus")}`}</div>
+            <div class="info-title">${esc(ch.name)}</div>
+            <div class="info-subtitle">${ch.topic ? esc(ch.topic) : `Audio codec: ${esc(ch.codec || "Opus Voice")}`}</div>
           </div>
           <div class="info-actions">
-            ${ch.id !== ownCh ? `<button class="btn small primary" id="info-join">Join Channel</button>` : ""}
-            <button class="btn small" id="info-files">Files…</button>
+            ${ch.id !== ownCh ? `<button class="btn small primary" id="info-join">Switch to Channel</button>` : ""}
+            <button class="btn small" id="info-files">File Browser…</button>
             <button class="btn small" id="info-ch-whisper">${sess.whisperTargets.channels.includes(ch.id) ? "Unwhisper" : "Whisper"}</button>
           </div>
+        </div>
+        <div class="info-kv">
+          <div class="kv-pair"><span class="kv-k">Codec</span><span class="kv-v">${esc(ch.codec || "Opus Voice")}</span></div>
+          <div class="kv-pair"><span class="kv-k">Password</span><span class="kv-v">${ch.hasPassword ? "Protected" : "None"}</span></div>
+          <div class="kv-pair"><span class="kv-k">Limit</span><span class="kv-v">${ch.maxClients ? `${ch.maxClients} clients` : "Unlimited"}</span></div>
         </div>
       `;
       infoEl.querySelector("#info-join")?.addEventListener("click", () => joinOrAskPassword(sess, ch));
@@ -766,14 +809,15 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
       <div class="info-actions">
         ${sess.status === "disconnected" ? `<button class="btn small primary" id="info-reconnect">Reconnect</button>` : ""}
         <button class="btn small" id="info-bookmark">Bookmark</button>
-        <button class="btn small" id="info-srv-menu">Server Menu…</button>
+        <button class="btn small" id="info-srv-menu">Server…</button>
       </div>
     </div>
-    <div class="info-metrics">
-      ${sess.snapshot ? `<span class="metric-item">Users <strong>${sess.snapshot.serverClientsOnline}/${sess.snapshot.serverMaxClients || "?"}</strong></span>` : ""}
-      ${si ? `<span class="metric-item">Ping <strong>${Math.round(si.pingMs)} ms</strong></span>` : ""}
-      ${si ? `<span class="metric-item">Loss <strong>${si.packetLossPercent.toFixed(1)}%</strong></span>` : ""}
-      ${si ? `<span class="metric-item">Traffic <strong>↑ ${esc(formatBytes(si.bandwidthSentLastSecond))}/s · ↓ ${esc(formatBytes(si.bandwidthReceivedLastSecond))}/s</strong></span>` : ""}
+    <div class="info-kv">
+      ${sess.snapshot ? `<div class="kv-pair"><span class="kv-k">Clients Online</span><span class="kv-v">${sess.snapshot.serverClientsOnline} / ${sess.snapshot.serverMaxClients || "?"}</span></div>` : ""}
+      ${sess.snapshot ? `<div class="kv-pair"><span class="kv-k">Channels</span><span class="kv-v">${sess.snapshot.serverChannelsOnline}</span></div>` : ""}
+      ${si ? `<div class="kv-pair"><span class="kv-k">Ping</span><span class="kv-v">${Math.round(si.pingMs)} ms</span></div>` : ""}
+      ${si ? `<div class="kv-pair"><span class="kv-k">Packet Loss</span><span class="kv-v">${si.packetLossPercent.toFixed(1)}%</span></div>` : ""}
+      ${si ? `<div class="kv-pair"><span class="kv-k">Bandwidth</span><span class="kv-v">↑ ${esc(formatBytes(si.bandwidthSentLastSecond))}/s · ↓ ${esc(formatBytes(si.bandwidthReceivedLastSecond))}/s</span></div>` : ""}
     </div>
   `;
   infoEl.querySelector("#info-reconnect")?.addEventListener("click", () => send("reconnect", { sessionId: sess.id }));
@@ -790,8 +834,8 @@ function renderBanners(sess: SessionViewState): void {
   if (micAuthStatus === "denied" || micAuthStatus === "restricted") {
     parts.push(`
       <div class="mic-banner">
-        <span>Microphone access is ${esc(micAuthStatus)} in macOS Privacy &amp; Security. Voice transmission will send silence until enabled.</span>
-        <button class="btn small" id="banner-mic-help">Audio Settings</button>
+        <span>Microphone access is ${esc(micAuthStatus)} in macOS Privacy &amp; Security.</span>
+        <button class="btn small" id="banner-mic-help">Capture Preferences</button>
       </div>`);
   }
   if (sess.poke) {
@@ -802,7 +846,7 @@ function renderBanners(sess: SessionViewState): void {
       </div>`);
   }
   stack.innerHTML = parts.join("");
-  stack.querySelector("#banner-mic-help")?.addEventListener("click", () => openModal({ kind: "settings", tab: "voice" }));
+  stack.querySelector("#banner-mic-help")?.addEventListener("click", () => openModal({ kind: "settings", tab: "capture" }));
   stack.querySelector("#banner-dismiss-poke")?.addEventListener("click", () => send("dismissPoke", { sessionId: sess.id }));
 }
 
@@ -892,53 +936,6 @@ function renderChat(sess: SessionViewState): void {
   }
 }
 
-function renderDock(s: AppViewState): void {
-  const micBtn = $("btn-mic");
-  micBtn.classList.toggle("muted", s.micMuted);
-  micBtn.querySelector(".label")!.textContent = s.micMuted ? "Mic Muted" : "Mic On";
-
-  const spkBtn = $("btn-speaker");
-  spkBtn.classList.toggle("muted", s.speakerMuted);
-  spkBtn.querySelector(".label")!.textContent = s.speakerMuted ? "Sound Muted" : "Sound On";
-
-  const talkBtn = $("btn-talk");
-  talkBtn.classList.toggle("active", s.talking || s.toggled);
-  const mode = s.config.talkMode;
-  talkBtn.querySelector(".label")!.textContent =
-    mode === "vad"
-      ? s.talking
-        ? "Talking (VAD)"
-        : "Hold to Talk"
-      : mode === "toggle"
-        ? s.toggled
-          ? "TX On (Toggle)"
-          : "Toggle Talk"
-        : s.talking
-          ? `Talking (${s.config.pttKey.toUpperCase()})`
-          : `PTT (${s.config.pttKey.toUpperCase()})`;
-
-  const sess = activeSession();
-  const wCount = sess ? sess.whisperTargets.channels.length + sess.whisperTargets.clients.length : 0;
-  const wBtn = $("btn-whisper");
-  wBtn.classList.toggle("whisper-active", Boolean(s.whisperHeld || sess?.whisperLocked));
-  wBtn.querySelector(".label")!.textContent = wCount > 0 ? `Whisper (${wCount})${sess?.whisperLocked ? " 🔒" : ""}` : "Whisper";
-
-  const awayBtn = $("btn-away");
-  awayBtn.classList.toggle("away-active", Boolean(sess?.away));
-  awayBtn.querySelector(".label")!.textContent = sess?.away ? "Away ✓" : "Away";
-
-  const agcBtn = $("btn-quick-agc");
-  agcBtn.classList.toggle("on", s.config.autoVolume);
-
-  const agBtn = $("btn-quick-autogate");
-  agBtn.classList.toggle("on", s.config.autoGate);
-
-  const devEl = $("dock-device");
-  devEl.textContent = s.audio.state === "ready" ? s.audio.output || "CoreAudio" : s.audio.message || s.audio.state;
-
-  updateVoiceMeters(s.voice);
-}
-
 function renderToast(s: AppViewState): void {
   const toast = $("toast");
   if (!s.notice) {
@@ -946,34 +943,33 @@ function renderToast(s: AppViewState): void {
     return;
   }
   toast.className = `toast ${s.notice.kind === "error" ? "error" : ""}`;
-  toast.innerHTML = `<span>${esc(s.notice.text)}</span><button class="clear-btn" id="toast-close">×</button>`;
+  toast.innerHTML = `<span>${esc(s.notice.text)}</span><button class="search-clear" id="toast-close">×</button>`;
   toast.querySelector("#toast-close")?.addEventListener("click", () => send("dismissNotice"));
 }
 
 function renderAll(): void {
   if (!state) return;
   document.documentElement.dataset.theme = state.config.theme;
-  renderTitlebar(state);
-  renderDock(state);
+  renderToolbarAndTabs(state);
   renderToast(state);
 
   const sess = activeSession();
-  const welcome = $("welcome-view");
-  const split = $("split-view");
+  renderTree(state, sess);
+
+  const emptyEl = $("empty-view");
+  const detailEl = $("detail-pane");
   if (!sess) {
-    welcome.classList.remove("hidden");
-    split.classList.add("hidden");
-    renderWelcome(state);
+    emptyEl.classList.remove("hidden");
+    detailEl.classList.add("hidden");
+    renderEmptyView(state);
   } else {
-    welcome.classList.add("hidden");
-    split.classList.remove("hidden");
-    renderTree(state, sess);
+    emptyEl.classList.add("hidden");
+    detailEl.classList.remove("hidden");
     renderInfoPanel(state, sess);
     renderBanners(sess);
     renderChat(sess);
   }
 
-  // Re-render modal if open (except when actively editing text fields inside prompt/connect/away/etc.)
   if (currentModal) {
     const reactiveModals = new Set([
       "identities",
@@ -985,23 +981,87 @@ function renderAll(): void {
       "files",
       "volume",
     ]);
-    if (reactiveModals.has(currentModal.kind) || (currentModal.kind === "settings" && !document.activeElement?.matches("input[type='text'], input[type='number']"))) {
+    const typingInInput = Boolean(document.activeElement?.matches("input[type='text'], input[type='password'], input[type='number'], textarea"));
+    if (
+      reactiveModals.has(currentModal.kind) ||
+      ((currentModal.kind === "settings" || currentModal.kind === "bookmarks") && !typingInInput)
+    ) {
       renderCurrentModal();
     }
   }
 }
 
+// ---- Resizable macOS Splitters ----
+
+function initSplitters(): void {
+  const vSplit = $("v-splitter");
+  const sidebar = $("sidebar");
+  vSplit.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    vSplit.classList.add("dragging");
+    const onMove = (ev: MouseEvent) => {
+      const w = Math.max(200, Math.min(480, ev.clientX));
+      sidebar.style.width = `${w}px`;
+    };
+    const onUp = () => {
+      vSplit.classList.remove("dragging");
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+
+  const hSplit = $("h-splitter");
+  const inspector = $("info-panel");
+  const detailPane = $("detail-pane");
+  hSplit.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    hSplit.classList.add("dragging");
+    const startY = e.clientY;
+    const startH = inspector.getBoundingClientRect().height;
+    const maxH = detailPane.getBoundingClientRect().height * 0.6;
+    const onMove = (ev: MouseEvent) => {
+      const h = Math.max(92, Math.min(maxH, startH + (ev.clientY - startY)));
+      inspector.style.height = `${h}px`;
+    };
+    const onUp = () => {
+      hSplit.classList.remove("dragging");
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+}
+
 // ---- Global Event Wiring ----
 
 function init(): void {
+  initSplitters();
+
   $("btn-connect").addEventListener("click", () => openModal({ kind: "connect" }));
+  $("sb-connect").addEventListener("click", () => openModal({ kind: "connect" }));
+
+  const bmBtn = $("btn-bookmarks");
+  bmBtn.addEventListener("click", () => openModal({ kind: "bookmarks" }));
+  bmBtn.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    openBookmarksQuickMenu(e.clientX, e.clientY);
+  });
+  $("sb-bookmarks").addEventListener("click", (e) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    openBookmarksQuickMenu(r.left, r.bottom + 4);
+  });
+
   $("btn-identities").addEventListener("click", () => {
     send("refreshIdentities");
     openModal({ kind: "identities" });
   });
-  $("btn-settings").addEventListener("click", () => openModal({ kind: "settings", tab: "voice" }));
+  $("btn-settings").addEventListener("click", () => openModal({ kind: "settings", tab: "capture" }));
   $("btn-help").addEventListener("click", () => openModal({ kind: "help" }));
-  $("meter-cluster").addEventListener("click", () => openModal({ kind: "settings", tab: "voice" }));
+  $("meter-cluster").addEventListener("click", () => openModal({ kind: "settings", tab: "capture" }));
+  $("dock-device").addEventListener("click", () => openModal({ kind: "settings", tab: "playback" }));
 
   $("btn-mic").addEventListener("click", () => send("toggleMic"));
   $("btn-speaker").addEventListener("click", () => send("toggleSpeaker"));
@@ -1014,25 +1074,17 @@ function init(): void {
 
   // Hold to Talk / Toggle Talk button
   const talkBtn = $("btn-talk");
+  let talkPressed = false;
   talkBtn.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
     if (state?.config.talkMode === "toggle") {
       send("toggleTalk");
     } else {
+      talkPressed = true;
       send("setHold", { source: "mouse", held: true });
     }
   });
-  window.addEventListener("mouseup", () => {
-    if (state?.config.talkMode !== "toggle") {
-      send("setHold", { source: "mouse", held: false });
-    }
-    if (whisperPressed) {
-      whisperPressed = false;
-      send("whisperButtonRelease");
-    }
-  });
 
-  // Whisper button: hold = temporary whisper, short click = lock, right-click = list menu
   let whisperPressed = false;
   const whisperBtn = $("btn-whisper");
   whisperBtn.addEventListener("mousedown", (e) => {
@@ -1046,14 +1098,17 @@ function init(): void {
     if (sess) openWhisperContextMenu(e.clientX, e.clientY, sess);
   });
 
-  $("btn-quick-agc").addEventListener("click", () => {
-    if (state) send("setConfig", { patch: { autoVolume: !state.config.autoVolume } });
-  });
-  $("btn-quick-autogate").addEventListener("click", () => {
-    if (state) send("setConfig", { patch: { autoGate: !state.config.autoGate } });
+  window.addEventListener("mouseup", () => {
+    if (talkPressed) {
+      talkPressed = false;
+      send("setHold", { source: "mouse", held: false });
+    }
+    if (whisperPressed) {
+      whisperPressed = false;
+      send("whisperButtonRelease");
+    }
   });
 
-  // Tree filter
   const filterInput = $<HTMLInputElement>("tree-filter");
   filterInput.addEventListener("input", () => {
     const sess = activeSession();
@@ -1065,7 +1120,6 @@ function init(): void {
     filterInput.value = "";
   });
 
-  // Chat submit
   $("chat-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const sess = activeSession();
@@ -1076,7 +1130,6 @@ function init(): void {
     input.value = "";
   });
 
-  // Close context menu / modal on backdrop click or Escape
   document.addEventListener("click", (e) => {
     if (!(e.target as HTMLElement).closest("#context-menu")) closeContextMenu();
   });
@@ -1096,7 +1149,6 @@ function init(): void {
     }
   });
 
-  // Subscribe to native C++ Ultralight bridge events
   window.tsNative?.on("backend", (raw: string) => {
     try {
       const msg = JSON.parse(raw) as { type: string; state?: AppViewState; voice?: VoiceTelemetry; dialog?: ModalSpec };
@@ -1120,12 +1172,15 @@ function init(): void {
   });
 
   window.tsNative?.on("shortcut", (action: string) => {
-    if (action === "settings") openModal({ kind: "settings", tab: "voice" });
+    if (action === "settings") openModal({ kind: "settings", tab: "capture" });
     else if (action === "connect") openModal({ kind: "connect" });
-    else if (action === "help") openModal({ kind: "help" });
+    else if (action === "bookmarks") openModal({ kind: "bookmarks" });
+    else if (action === "identities") {
+      send("refreshIdentities");
+      openModal({ kind: "identities" });
+    } else if (action === "help") openModal({ kind: "help" });
   });
 
-  // Request initial state if already loaded
   send("getState");
 }
 

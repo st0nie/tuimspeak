@@ -154,7 +154,7 @@ describe("VoiceEngine", () => {
     }
     // Start talking -> playback should duck significantly
     v.push(tone(0.4));
-    let ducked = stereoTone;
+    let ducked: Buffer = stereoTone;
     for (let k = 0; k < 10; k++) ducked = v.processPlayback(stereoTone);
     expect(frameRms(ducked)).toBeLessThan(frameRms(stereoTone) * 0.5);
   });

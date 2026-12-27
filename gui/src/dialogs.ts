@@ -13,10 +13,13 @@ import {
   type VoiceTelemetry,
 } from "./types.ts";
 
+export type SettingsTab = "capture" | "playback" | "notifications" | "general";
+
 export type ModalSpec =
-  | { kind: "connect"; editBookmark?: number }
-  | { kind: "identities" }
-  | { kind: "settings"; tab?: "voice" | "notifications" | "general" }
+  | { kind: "connect"; expanded?: boolean }
+  | { kind: "bookmarks"; selected?: number }
+  | { kind: "identities"; selected?: string }
+  | { kind: "settings"; tab?: SettingsTab }
   | { kind: "help" }
   | { kind: "away" }
   | { kind: "channelPassword"; sessionId: string; channelId: number; name: string; moveClientId?: number }
@@ -90,31 +93,28 @@ function parentDir(path: string): string {
   return i <= 0 ? "/" : trimmed.slice(0, i);
 }
 
-/** Updates only the live Voice Calibration meter elements inside Settings without re-rendering the modal. */
+function macSwitch(id: string, checked: boolean): string {
+  return `<label class="mac-switch"><input type="checkbox" id="${id}" ${checked ? "checked" : ""} /><span class="mac-switch-track"></span></label>`;
+}
+
+/** Updates only the live Capture Test meter inside Settings without re-rendering form controls. */
 export function updateSettingsVoiceMeter(container: HTMLElement, voice: VoiceTelemetry): void {
   const fill = container.querySelector<HTMLElement>("#cal-fill");
   if (!fill) return;
   const fillRaw = container.querySelector<HTMLElement>("#cal-fill-raw");
   const noiseFloor = container.querySelector<HTMLElement>("#cal-noise-floor");
   const thresh = container.querySelector<HTMLElement>("#cal-threshold");
-  const inDb = container.querySelector<HTMLElement>("#cal-in-db");
-  const outDb = container.querySelector<HTMLElement>("#cal-out-db");
-  const agcVal = container.querySelector<HTMLElement>("#cal-agc-val");
-  const gateVal = container.querySelector<HTMLElement>("#cal-gate-val");
+  const dbEl = container.querySelector<HTMLElement>("#cal-db");
+  const gateEl = container.querySelector<HTMLElement>("#cal-gate");
 
   fill.style.width = `${rmsToMeterPct(voice.level).toFixed(1)}%`;
   if (fillRaw) fillRaw.style.width = `${rmsToMeterPct(voice.rawLevel).toFixed(1)}%`;
   if (noiseFloor) noiseFloor.style.width = `${rmsToMeterPct(voice.noiseFloor).toFixed(1)}%`;
   if (thresh) thresh.style.left = `${rmsToMeterPct(voice.effectiveThreshold).toFixed(1)}%`;
-  if (inDb) inDb.textContent = `${rmsToDb(voice.rawLevel).toFixed(1)} dB`;
-  if (outDb) outDb.textContent = `${rmsToDb(voice.level).toFixed(1)} dB`;
-  if (agcVal) {
-    const gainDb = voice.gain > 0 ? 20 * Math.log10(voice.gain) : -60;
-    agcVal.textContent = `${voice.gain.toFixed(2)}× (${gainDb >= 0 ? "+" : ""}${gainDb.toFixed(1)} dB)`;
-  }
-  if (gateVal) {
-    gateVal.textContent = voice.gateOpen ? "OPEN" : "CLOSED";
-    gateVal.style.color = voice.gateOpen ? "var(--green)" : "var(--text-muted)";
+  if (dbEl) dbEl.textContent = `${rmsToDb(voice.rawLevel).toFixed(1)} dB`;
+  if (gateEl) {
+    gateEl.textContent = voice.gateOpen ? "Voice Detected" : "Silent";
+    gateEl.style.color = voice.gateOpen ? "var(--green)" : "var(--text-muted)";
   }
 }
 
@@ -131,12 +131,17 @@ export function renderModal(
     case "connect":
       renderConnectModal(modalEl, modal, state, cb);
       return;
+    case "bookmarks":
+      modalEl.classList.add("wide");
+      renderBookmarksModal(modalEl, modal, state, cb);
+      return;
     case "identities":
-      renderIdentitiesModal(modalEl, state, cb);
+      modalEl.classList.add("wide");
+      renderIdentitiesModal(modalEl, modal, state, cb);
       return;
     case "settings":
       modalEl.classList.add("wide");
-      renderSettingsModal(modalEl, modal.tab ?? "voice", state, cb);
+      renderSettingsModal(modalEl, modal.tab ?? "capture", state, cb);
       return;
     case "help":
       renderHelpModal(modalEl, cb);
@@ -193,7 +198,7 @@ export function renderModal(
       return;
     case "files":
       modalEl.classList.add("wide");
-      renderFilesModal(modalEl, modal, state, sess, cb);
+      renderFilesModal(modalEl, modal, sess, cb);
       return;
     case "movePicker":
       renderMovePickerModal(modalEl, modal, sess, cb);
@@ -213,7 +218,7 @@ function headerHtml(title: string): string {
   return `
     <div class="modal-header">
       <h2 class="modal-title">${esc(title)}</h2>
-      <button class="icon-btn" data-close title="Close (Esc)">×</button>
+      <button class="tb-icon" data-close title="Close (Esc)">×</button>
     </div>
   `;
 }
@@ -222,212 +227,260 @@ function wireClose(el: HTMLElement, cb: DialogCallbacks): void {
   el.querySelectorAll("[data-close]").forEach((btn) => btn.addEventListener("click", () => cb.closeModal()));
 }
 
+// ---- Native TeamSpeak 3 Connect Dialog (with More >> / Less << and In New Tab) ----
+
 function renderConnectModal(
   el: HTMLElement,
   modal: Extract<ModalSpec, { kind: "connect" }>,
   state: AppViewState,
   cb: DialogCallbacks,
 ): void {
-  const editing: Bookmark | undefined = modal.editBookmark !== undefined ? state.bookmarks[modal.editBookmark] : undefined;
+  const expanded = Boolean(modal.expanded);
   const identities = state.identities.length > 0 ? state.identities : [{ name: "default", exists: false, preview: "", size: 0, modifiedAt: 0 }];
-  const selectedId = editing?.identity || state.config.defaultIdentity || "default";
-
-  const bookmarkHtml =
-    !editing && state.bookmarks.length > 0
-      ? `
-      <div class="form-row">
-        <div class="form-label"><span>Saved Bookmarks</span><span>${state.bookmarks.length}</span></div>
-        <div class="list-card">
-          ${state.bookmarks
-            .map(
-              (b, i) => `
-            <div class="list-item">
-              <div class="bookmark-meta">
-                <div class="bookmark-name">${esc(b.name)}${b.autoConnect ? ' <span class="flag-pill">Auto</span>' : ""}</div>
-                <div class="bookmark-addr">${esc(b.address)}${b.nickname ? ` · ${esc(b.nickname)}` : ""}${b.identity ? ` · id: ${esc(b.identity)}` : ""}</div>
-              </div>
-              <div style="display:flex;gap:6px">
-                <button type="button" class="btn small primary" data-bm-connect="${i}">Connect</button>
-                <button type="button" class="btn small" data-bm-edit="${i}">Edit</button>
-                <button type="button" class="btn small danger" data-bm-del="${i}">Delete</button>
-              </div>
-            </div>`,
-            )
-            .join("")}
-        </div>
-      </div>`
-      : "";
+  const selectedId = state.config.defaultIdentity || "default";
+  const hasSession = state.sessionIds.length > 0;
+  const lastBookmark = state.bookmarks[0];
 
   el.innerHTML = `
-    ${headerHtml(editing ? `Edit Bookmark — ${editing.name}` : "Connect to Server")}
-    <form class="modal-body" id="connect-form">
-      ${bookmarkHtml}
+    ${headerHtml("Connect")}
+    <form class="modal-body" id="ts-connect-form">
       <div class="form-grid">
+        <div class="form-row-2">
+          <div class="form-row">
+            <label class="form-label">Server Nickname or Address</label>
+            <input class="input" name="address" required placeholder="voice.example.com[:9987]" value="${esc(lastBookmark?.address ?? "")}" />
+          </div>
+          <div class="form-row">
+            <label class="form-label">Server Password</label>
+            <input class="input" type="password" name="serverPassword" placeholder="Optional" value="${esc(lastBookmark?.serverPassword ?? "")}" />
+          </div>
+        </div>
         <div class="form-row">
-          <label class="form-label">Server Address or ts3server:// Link</label>
-          <input class="input" name="address" required placeholder="voice.example.com[:9987] or ts3server://..." value="${esc(editing?.address ?? "")}" />
+          <label class="form-label">Nickname</label>
+          <input class="input" name="nickname" required value="${esc(state.config.nickname)}" />
         </div>
-        <div class="form-row-2">
-          <div class="form-row">
-            <label class="form-label">Nickname</label>
-            <input class="input" name="nickname" placeholder="Nickname" value="${esc(editing?.nickname ?? state.config.nickname)}" />
+
+        <div id="connect-more-fields" class="form-grid ${expanded ? "" : "hidden"}" style="padding-top:6px;border-top:1px solid var(--border)">
+          <div class="form-row-2">
+            <div class="form-row">
+              <label class="form-label">
+                <span>Identity</span>
+                <a href="#" id="conn-manage-id" style="color:var(--accent);text-decoration:none;font-size:11px">Manage…</a>
+              </label>
+              <select class="select" name="identityName">
+                ${identities.map((id) => `<option value="${esc(id.name)}" ${id.name === selectedId ? "selected" : ""}>${esc(id.name)}</option>`).join("")}
+              </select>
+            </div>
+            <div class="form-row">
+              <label class="form-label">Server Type</label>
+              <select class="select" name="serverType">
+                <option value="auto" selected>Auto-detect</option>
+                <option value="teamspeak">TeamSpeak 3 / 6</option>
+                <option value="teaspeak">TeaSpeak</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="form-row">
+              <label class="form-label">Default Channel</label>
+              <input class="input" name="defaultChannel" placeholder="e.g. Lobby/Room" />
+            </div>
+            <div class="form-row">
+              <label class="form-label">Channel Password</label>
+              <input class="input" type="password" name="channelPassword" placeholder="Optional" />
+            </div>
           </div>
           <div class="form-row">
-            <label class="form-label">
-              <span>Identity Profile</span>
-              <a href="#" id="link-manage-id" style="color:var(--accent);text-decoration:none;font-size:11px">Manage…</a>
-            </label>
-            <select class="select" name="identityName">
-              ${identities.map((id) => `<option value="${esc(id.name)}" ${id.name === selectedId ? "selected" : ""}>${esc(id.name)}${id.exists ? "" : " (new)"}</option>`).join("")}
-            </select>
+            <label class="form-label">One-Time Privilege Key</label>
+            <input class="input" name="privilegeKey" placeholder="Optional privilege key / token" />
           </div>
-        </div>
-        <div class="form-row-2">
-          <div class="form-row">
-            <label class="form-label">Server Password (optional)</label>
-            <input class="input" type="password" name="serverPassword" placeholder="Leave blank if none" value="${esc(editing?.serverPassword ?? "")}" />
-          </div>
-          <div class="form-row">
-            <label class="form-label">Channel Password (optional)</label>
-            <input class="input" type="password" name="channelPassword" placeholder="Default channel password" />
-          </div>
-        </div>
-        <div class="form-row-2">
-          <div class="form-row">
-            <label class="form-label">Default Channel (optional)</label>
-            <input class="input" name="defaultChannel" placeholder="e.g. Lobby/Squad A" value="${esc(editing?.defaultChannel ?? "")}" />
-          </div>
-          <div class="form-row">
-            <label class="form-label">Privilege Key / Token (optional)</label>
-            <input class="input" name="privilegeKey" placeholder="Admin/member privilege token" value="${esc(editing?.privilegeKey ?? "")}" />
-          </div>
-        </div>
-        <div class="form-row-2">
-          <div class="form-row">
-            <label class="form-label">Server Type</label>
-            <select class="select" name="serverType">
-              ${(["auto", "teamspeak", "teaspeak"] as ServerType[])
-                .map((t) => `<option value="${t}" ${(editing?.serverType ?? "auto") === t ? "selected" : ""}>${t === "auto" ? "Auto-detect" : t === "teamspeak" ? "TeamSpeak 3 / 6" : "TeaSpeak"}</option>`)
-                .join("")}
-            </select>
-          </div>
-          <div class="form-row">
-            <label class="form-label">Bookmark Label</label>
-            <input class="input" name="bookmarkName" placeholder="Optional bookmark title" value="${esc(editing?.name ?? "")}" />
-          </div>
-        </div>
-        <div style="display:flex;gap:16px;flex-wrap:wrap">
-          <label class="check-row"><input type="checkbox" name="saveBookmark" ${editing ? "checked" : ""} /> Save as bookmark</label>
-          <label class="check-row"><input type="checkbox" name="savePassword" ${editing?.serverPassword ? "checked" : ""} /> Store password in bookmark</label>
-          <label class="check-row"><input type="checkbox" name="autoConnect" ${editing?.autoConnect ? "checked" : ""} /> Auto-connect on launch</label>
         </div>
       </div>
     </form>
     <div class="modal-footer">
+      <button type="button" class="btn" id="btn-conn-more" style="margin-right:auto">${expanded ? "Less ▴" : "More ▾"}</button>
+      <button type="button" class="btn" id="btn-conn-save-bm">Add to Bookmarks</button>
       <button type="button" class="btn" data-close>Cancel</button>
-      <button type="submit" form="connect-form" class="btn primary">${editing ? "Save Bookmark" : "Connect"}</button>
+      ${hasSession ? `<button type="button" class="btn" id="btn-conn-newtab">In New Tab</button>` : ""}
+      <button type="submit" form="ts-connect-form" class="btn primary">Connect</button>
     </div>
   `;
 
   wireClose(el, cb);
 
-  el.querySelector("#link-manage-id")?.addEventListener("click", (e) => {
+  const form = el.querySelector<HTMLFormElement>("#ts-connect-form")!;
+  const moreBox = el.querySelector<HTMLElement>("#connect-more-fields")!;
+  const moreBtn = el.querySelector<HTMLButtonElement>("#btn-conn-more")!;
+  let isMore = expanded;
+  moreBtn.addEventListener("click", () => {
+    isMore = !isMore;
+    moreBox.classList.toggle("hidden", !isMore);
+    moreBtn.textContent = isMore ? "Less ▴" : "More ▾";
+  });
+
+  el.querySelector("#conn-manage-id")?.addEventListener("click", (e) => {
     e.preventDefault();
     cb.openModal({ kind: "identities" });
   });
 
-  el.querySelectorAll<HTMLElement>("[data-bm-connect]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      cb.closeModal();
-      cb.send("connectBookmark", { index: Number(btn.dataset.bmConnect) });
-    }),
-  );
-  el.querySelectorAll<HTMLElement>("[data-bm-edit]").forEach((btn) =>
-    btn.addEventListener("click", () => cb.openModal({ kind: "connect", editBookmark: Number(btn.dataset.bmEdit) })),
-  );
-  el.querySelectorAll<HTMLElement>("[data-bm-del]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      const idx = Number(btn.dataset.bmDel);
-      const b = state.bookmarks[idx];
-      if (!b) return;
-      cb.openModal({
-        kind: "confirm",
-        title: "Delete Bookmark",
-        message: `Delete the bookmark "${b.name}" (${b.address})?`,
-        confirmLabel: "Delete",
-        danger: true,
-        onConfirm: () => {
-          cb.send("deleteBookmark", { index: idx });
-          cb.openModal({ kind: "connect" });
-        },
-      });
-    }),
-  );
-
-  const form = el.querySelector<HTMLFormElement>("#connect-form")!;
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
+  const collect = () => {
     const fd = new FormData(form);
-    const address = String(fd.get("address") ?? "").trim();
-    if (!address) return;
-    cb.send("connect", {
-      address,
+    return {
+      address: String(fd.get("address") ?? "").trim(),
       nickname: String(fd.get("nickname") ?? "").trim(),
-      identityName: String(fd.get("identityName") ?? "default"),
       serverPassword: String(fd.get("serverPassword") ?? ""),
       channelPassword: String(fd.get("channelPassword") ?? ""),
       defaultChannel: String(fd.get("defaultChannel") ?? "").trim(),
       privilegeKey: String(fd.get("privilegeKey") ?? "").trim(),
-      serverType: String(fd.get("serverType") ?? "auto"),
-      bookmarkName: String(fd.get("bookmarkName") ?? "").trim(),
-      saveBookmark: editing ? true : fd.get("saveBookmark") === "on",
-      savePassword: fd.get("savePassword") === "on",
-      autoConnect: fd.get("autoConnect") === "on",
-      editBookmark: modal.editBookmark,
-      saveOnly: editing !== undefined,
+      serverType: String(fd.get("serverType") ?? "auto") as ServerType,
+      identityName: String(fd.get("identityName") ?? "default"),
+    };
+  };
+
+  el.querySelector("#btn-conn-save-bm")?.addEventListener("click", () => {
+    const data = collect();
+    if (!data.address) return;
+    cb.send("saveBookmark", {
+      bookmark: {
+        name: data.address,
+        address: data.address,
+        nickname: data.nickname || undefined,
+        serverPassword: data.serverPassword || undefined,
+        channelPassword: data.channelPassword || undefined,
+        defaultChannel: data.defaultChannel || undefined,
+        privilegeKey: data.privilegeKey || undefined,
+        serverType: data.serverType !== "auto" ? data.serverType : undefined,
+        identity: data.identityName !== "default" ? data.identityName : undefined,
+      },
     });
+    cb.openModal({ kind: "bookmarks", selected: state.bookmarks.length });
+  });
+
+  el.querySelector("#btn-conn-newtab")?.addEventListener("click", () => {
+    const data = collect();
+    if (!data.address) return;
+    cb.send("connect", { ...data, replaceActive: false });
     cb.closeModal();
   });
 
-  el.querySelector<HTMLInputElement>('input[name="address"]')?.focus();
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const data = collect();
+    if (!data.address) return;
+    cb.send("connect", { ...data, replaceActive: hasSession });
+    cb.closeModal();
+  });
+
+  const addrInput = form.querySelector<HTMLInputElement>('input[name="address"]');
+  addrInput?.focus();
+  addrInput?.select();
 }
 
-function renderIdentitiesModal(el: HTMLElement, state: AppViewState, cb: DialogCallbacks): void {
-  const defaultId = state.config.defaultIdentity || "default";
+// ---- Native TeamSpeak 3 Master-Detail Bookmarks Manager ----
+
+function renderBookmarksModal(
+  el: HTMLElement,
+  modal: Extract<ModalSpec, { kind: "bookmarks" }>,
+  state: AppViewState,
+  cb: DialogCallbacks,
+): void {
+  const list = state.bookmarks;
+  const idx = list.length === 0 ? -1 : Math.max(0, Math.min(modal.selected ?? 0, list.length - 1));
+  const current: Bookmark | undefined = idx >= 0 ? list[idx] : undefined;
+  const identities = state.identities.length > 0 ? state.identities : [{ name: "default", exists: false, preview: "", size: 0, modifiedAt: 0 }];
+  const hasSession = state.sessionIds.length > 0;
+
   el.innerHTML = `
-    ${headerHtml("Identities & Login Profiles")}
-    <div class="modal-body">
-      <div class="hint-text">
-        TeamSpeak identifies your account by a cryptographic identity key stored locally in <code>~/.config/tuimspeak/identities/</code>.
-        Each profile keeps your server permissions, groups, and unique UID consistent across sessions.
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn small primary" id="id-new">+ New Profile</button>
-        <button class="btn small" id="id-import">Import .ini…</button>
-        <button class="btn small" id="id-refresh">Refresh</button>
-      </div>
-      <div class="list-card">
-        ${state.identities
-          .map(
-            (id) => `
-          <div class="list-item">
-            <div class="bookmark-meta">
-              <div class="bookmark-name">
-                ${esc(id.name)}
-                ${id.name === defaultId ? ' <span class="flag-pill" style="color:var(--accent);border-color:var(--accent-soft);background:var(--accent-soft)">Default</span>' : ""}
-                ${id.exists ? ' <span class="flag-pill" style="color:var(--green)">Key Stored</span>' : ' <span class="flag-pill">Pending First Connect</span>'}
+    ${headerHtml("Manage Bookmarks")}
+    <div class="modal-body no-pad">
+      <div class="md-split">
+        <div class="md-list-col">
+          <div class="md-list">
+            ${
+              list.length === 0
+                ? `<div class="hint-text" style="padding:14px 8px;text-align:center">No bookmarks yet</div>`
+                : list
+                    .map(
+                      (b, i) => `
+                  <button class="md-item ${i === idx ? "active" : ""}" data-bm-sel="${i}">
+                    <span class="md-title">${esc(b.name)}</span>
+                    <span class="md-sub">${esc(b.address)}</span>
+                  </button>`,
+                    )
+                    .join("")
+            }
+          </div>
+          <div class="md-list-footer">
+            <button class="btn small" id="bm-add" style="flex:1">+ Add</button>
+            <button class="btn small" id="bm-remove" ${!current ? "disabled" : ""}>−</button>
+          </div>
+        </div>
+        <div class="md-detail-col">
+          ${
+            !current
+              ? `<div class="hint-text" style="margin:auto;text-align:center">Click <strong>+ Add</strong> to save a TeamSpeak server bookmark.</div>`
+              : `
+            <form class="form-grid" id="bm-edit-form">
+              <div class="form-row-2">
+                <div class="form-row">
+                  <label class="form-label">Bookmark Name</label>
+                  <input class="input" name="name" required value="${esc(current.name)}" />
+                </div>
+                <div class="form-row">
+                  <label class="form-label">Server Address</label>
+                  <input class="input" name="address" required value="${esc(current.address)}" />
+                </div>
               </div>
-              <div class="bookmark-addr">${esc(id.preview || "Generated automatically on first server login")}</div>
-            </div>
-            <div style="display:flex;gap:6px">
-              ${id.name !== defaultId ? `<button class="btn small" data-id-default="${esc(id.name)}">Use</button>` : ""}
-              ${id.exists ? `<button class="btn small" data-id-export="${esc(id.name)}">Export</button>` : ""}
-              ${id.name !== "default" ? `<button class="btn small" data-id-rename="${esc(id.name)}">Rename</button>` : ""}
-              ${id.exists ? `<button class="btn small danger" data-id-del="${esc(id.name)}">Delete</button>` : ""}
-            </div>
-          </div>`,
-          )
-          .join("")}
+              <div class="form-row-2">
+                <div class="form-row">
+                  <label class="form-label">Nickname</label>
+                  <input class="input" name="nickname" placeholder="${esc(state.config.nickname)}" value="${esc(current.nickname ?? "")}" />
+                </div>
+                <div class="form-row">
+                  <label class="form-label">Identity</label>
+                  <select class="select" name="identity">
+                    ${identities.map((id) => `<option value="${esc(id.name)}" ${(current.identity || "default") === id.name ? "selected" : ""}>${esc(id.name)}</option>`).join("")}
+                  </select>
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="form-row">
+                  <label class="form-label">Server Password</label>
+                  <input class="input" type="password" name="serverPassword" placeholder="Optional" value="${esc(current.serverPassword ?? "")}" />
+                </div>
+                <div class="form-row">
+                  <label class="form-label">Default Channel</label>
+                  <input class="input" name="defaultChannel" placeholder="Optional" value="${esc(current.defaultChannel ?? "")}" />
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="form-row">
+                  <label class="form-label">Channel Password</label>
+                  <input class="input" type="password" name="channelPassword" placeholder="Optional" value="${esc(current.channelPassword ?? "")}" />
+                </div>
+                <div class="form-row">
+                  <label class="form-label">One-Time Privilege Key</label>
+                  <input class="input" name="privilegeKey" placeholder="Optional" value="${esc(current.privilegeKey ?? "")}" />
+                </div>
+              </div>
+              <div class="settings-group" style="margin-top:4px">
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-name">Connect on Startup</div>
+                    <div class="setting-desc">Automatically connect to this server when TuimSpeak launches</div>
+                  </div>
+                  ${macSwitch("bm-autoconnect", Boolean(current.autoConnect))}
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:4px">
+                <button type="submit" class="btn">Save Changes</button>
+                <div style="flex:1"></div>
+                ${hasSession ? `<button type="button" class="btn" id="bm-conn-newtab">Connect in New Tab</button>` : ""}
+                <button type="button" class="btn primary" id="bm-conn-now">Connect</button>
+              </div>
+            </form>`
+          }
+        </div>
       </div>
     </div>
     <div class="modal-footer">
@@ -437,77 +490,208 @@ function renderIdentitiesModal(el: HTMLElement, state: AppViewState, cb: DialogC
 
   wireClose(el, cb);
 
-  el.querySelector("#id-refresh")?.addEventListener("click", () => cb.send("refreshIdentities"));
-  el.querySelector("#id-new")?.addEventListener("click", () => {
+  el.querySelectorAll<HTMLElement>("[data-bm-sel]").forEach((btn) =>
+    btn.addEventListener("click", () => cb.openModal({ kind: "bookmarks", selected: Number(btn.dataset.bmSel) })),
+  );
+
+  el.querySelector("#bm-add")?.addEventListener("click", () => {
+    cb.send("saveBookmark", {
+      bookmark: { name: "New Server", address: "voice.example.com", nickname: state.config.nickname },
+    });
+    cb.openModal({ kind: "bookmarks", selected: list.length });
+  });
+
+  el.querySelector("#bm-remove")?.addEventListener("click", () => {
+    if (!current || idx < 0) return;
+    cb.openModal({
+      kind: "confirm",
+      title: "Delete Bookmark",
+      message: `Remove "${current.name}" (${current.address}) from bookmarks?`,
+      confirmLabel: "Remove",
+      danger: true,
+      onConfirm: () => {
+        cb.send("deleteBookmark", { index: idx });
+        cb.openModal({ kind: "bookmarks", selected: Math.max(0, idx - 1) });
+      },
+    });
+  });
+
+  const form = el.querySelector<HTMLFormElement>("#bm-edit-form");
+  if (form && idx >= 0) {
+    const saveCurrent = (): Bookmark => {
+      const fd = new FormData(form);
+      const bm: Bookmark = {
+        name: String(fd.get("name") ?? "").trim() || String(fd.get("address") ?? "").trim(),
+        address: String(fd.get("address") ?? "").trim(),
+        nickname: String(fd.get("nickname") ?? "").trim() || undefined,
+        identity: String(fd.get("identity") ?? "default") === "default" ? undefined : String(fd.get("identity")),
+        serverPassword: String(fd.get("serverPassword") ?? "") || undefined,
+        defaultChannel: String(fd.get("defaultChannel") ?? "").trim() || undefined,
+        channelPassword: String(fd.get("channelPassword") ?? "") || undefined,
+        privilegeKey: String(fd.get("privilegeKey") ?? "").trim() || undefined,
+        autoConnect: form.querySelector<HTMLInputElement>("#bm-autoconnect")?.checked || undefined,
+      };
+      cb.send("saveBookmark", { bookmark: bm, index: idx });
+      return bm;
+    };
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      saveCurrent();
+    });
+    el.querySelector("#bm-conn-now")?.addEventListener("click", () => {
+      saveCurrent();
+      cb.send("connectBookmark", { index: idx, replaceActive: hasSession });
+      cb.closeModal();
+    });
+    el.querySelector("#bm-conn-newtab")?.addEventListener("click", () => {
+      saveCurrent();
+      cb.send("connectBookmark", { index: idx, replaceActive: false });
+      cb.closeModal();
+    });
+  }
+}
+
+// ---- Native TeamSpeak 3 Master-Detail Identities Manager ----
+
+function renderIdentitiesModal(
+  el: HTMLElement,
+  modal: Extract<ModalSpec, { kind: "identities" }>,
+  state: AppViewState,
+  cb: DialogCallbacks,
+): void {
+  const list = state.identities;
+  const defaultName = state.config.defaultIdentity || "default";
+  const selectedName = modal.selected && list.some((i) => i.name === modal.selected) ? modal.selected : defaultName;
+  const current = list.find((i) => i.name === selectedName) ?? list[0];
+
+  el.innerHTML = `
+    ${headerHtml("Identities")}
+    <div class="modal-body no-pad">
+      <div class="md-split">
+        <div class="md-list-col">
+          <div class="md-list">
+            ${list
+              .map(
+                (id) => `
+              <button class="md-item ${current && id.name === current.name ? "active" : ""}" data-id-sel="${esc(id.name)}">
+                <span class="md-title">${esc(id.name)}${id.name === defaultName ? " ★" : ""}</span>
+                <span class="md-sub">${id.exists ? "Key stored" : "Generates on connect"}</span>
+              </button>`,
+              )
+              .join("")}
+          </div>
+          <div class="md-list-footer">
+            <button class="btn small" id="id-add" style="flex:1">+ Add</button>
+            <button class="btn small" id="id-import">Import…</button>
+          </div>
+        </div>
+        <div class="md-detail-col">
+          ${
+            !current
+              ? `<div class="hint-text">No identity selected.</div>`
+              : `
+            <div class="settings-group">
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-name">${esc(current.name)}</div>
+                  <div class="setting-desc">${current.name === defaultName ? "Default identity used for new server connections" : "Secondary identity profile"}</div>
+                </div>
+                ${current.name !== defaultName ? `<button class="btn small primary" id="id-set-default">Set Default</button>` : `<span class="hint-text">Default</span>`}
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-name">Key Status</div>
+                  <div class="setting-desc">${current.exists ? `Stored locally (${esc(current.preview)})` : "Will be generated automatically on first server login"}</div>
+                </div>
+              </div>
+            </div>
+            <div class="hint-text">
+              Your identity acts as your TeamSpeak account key. Export a backup before switching Macs so you keep your server groups and permissions.
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${current.exists ? `<button class="btn" id="id-export">Export (.ini)…</button>` : ""}
+              ${current.name !== "default" ? `<button class="btn" id="id-rename">Rename…</button>` : ""}
+              ${current.exists ? `<button class="btn danger" id="id-delete">Delete Key</button>` : ""}
+            </div>`
+          }
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn primary" data-close>Done</button>
+    </div>
+  `;
+
+  wireClose(el, cb);
+
+  el.querySelectorAll<HTMLElement>("[data-id-sel]").forEach((btn) =>
+    btn.addEventListener("click", () => cb.openModal({ kind: "identities", selected: btn.dataset.idSel })),
+  );
+
+  el.querySelector("#id-add")?.addEventListener("click", () => {
     cb.openModal({
       kind: "prompt",
-      title: "New Identity Profile",
-      label: "Profile Name",
-      placeholder: "e.g. gaming, work, alt",
-      submitLabel: "Create & Use",
+      title: "New Identity",
+      label: "Identity Name",
+      placeholder: "e.g. gaming, work",
+      submitLabel: "Create",
       onSubmit: (name) => {
         if (name.trim()) cb.send("createIdentity", { name: name.trim() });
-        cb.openModal({ kind: "identities" });
+        cb.openModal({ kind: "identities", selected: name.trim() || undefined });
       },
     });
   });
 
   el.querySelector("#id-import")?.addEventListener("click", () => {
-    const picked = window.tsNative?.pickFile("Import TeamSpeak Identity (.ini)", false, "ini,txt") ?? "";
-    if (!picked) return;
-    cb.send("importIdentity", { path: picked });
+    const path = window.tsNative?.pickFile("Import TeamSpeak Identity (.ini)", false, "ini,txt") ?? "";
+    if (path) cb.send("importIdentity", { path });
   });
 
-  el.querySelectorAll<HTMLElement>("[data-id-default]").forEach((btn) =>
-    btn.addEventListener("click", () => cb.send("setConfig", { patch: { defaultIdentity: btn.dataset.idDefault } })),
-  );
-
-  el.querySelectorAll<HTMLElement>("[data-id-export]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      const name = btn.dataset.idExport!;
-      const dest = window.tsNative?.saveFile(`Export Identity "${name}"`, `${name}.ini`) ?? "";
-      if (dest) cb.send("exportIdentity", { name, path: dest });
-    }),
-  );
-
-  el.querySelectorAll<HTMLElement>("[data-id-rename]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      const oldName = btn.dataset.idRename!;
+  if (current) {
+    el.querySelector("#id-set-default")?.addEventListener("click", () =>
+      cb.send("setConfig", { patch: { defaultIdentity: current.name } }),
+    );
+    el.querySelector("#id-export")?.addEventListener("click", () => {
+      const dest = window.tsNative?.saveFile(`Export Identity "${current.name}"`, `${current.name}.ini`) ?? "";
+      if (dest) cb.send("exportIdentity", { name: current.name, path: dest });
+    });
+    el.querySelector("#id-rename")?.addEventListener("click", () => {
       cb.openModal({
         kind: "prompt",
-        title: `Rename Identity "${oldName}"`,
-        label: "New Profile Name",
-        initial: oldName,
+        title: `Rename "${current.name}"`,
+        label: "New Identity Name",
+        initial: current.name,
         submitLabel: "Rename",
-        onSubmit: (newName) => {
-          if (newName.trim() && newName.trim() !== oldName) cb.send("renameIdentity", { oldName, newName: newName.trim() });
-          cb.openModal({ kind: "identities" });
+        onSubmit: (next) => {
+          if (next.trim() && next.trim() !== current.name) {
+            cb.send("renameIdentity", { oldName: current.name, newName: next.trim() });
+          }
+          cb.openModal({ kind: "identities", selected: next.trim() || current.name });
         },
       });
-    }),
-  );
-
-  el.querySelectorAll<HTMLElement>("[data-id-del]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      const name = btn.dataset.idDel!;
+    });
+    el.querySelector("#id-delete")?.addEventListener("click", () => {
       cb.openModal({
         kind: "confirm",
-        title: `Delete Identity "${name}"`,
-        message: `Permanently delete the stored identity key for "${name}"? Servers will treat a new key as a brand new user.`,
+        title: `Delete Identity "${current.name}"`,
+        message: `Delete the stored identity key for "${current.name}"? Export a backup first if you want to keep your server permissions.`,
         confirmLabel: "Delete Key",
         danger: true,
         onConfirm: () => {
-          cb.send("deleteIdentity", { name });
-          cb.openModal({ kind: "identities" });
+          cb.send("deleteIdentity", { name: current.name });
+          cb.openModal({ kind: "identities", selected: "default" });
         },
       });
-    }),
-  );
+    });
+  }
 }
+
+// ---- Native macOS System-Settings Style Preferences (TS3 Capture / Playback / Notifications / General) ----
 
 function renderSettingsModal(
   el: HTMLElement,
-  tab: "voice" | "notifications" | "general",
+  tab: SettingsTab,
   state: AppViewState,
   cb: DialogCallbacks,
 ): void {
@@ -516,243 +700,320 @@ function renderSettingsModal(
   const outputs = [{ id: "default", name: "System Default" }, ...(state.audio.outputs ?? [])];
   const micAuth = cb.getMicAuth();
 
-  const tabContent =
-    tab === "voice"
-      ? `
-      <div class="calibration-box">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-          <div>
-            <div style="font-weight:700;font-size:13px">Live Voice Calibration — Auto Volume, Level &amp; Gate</div>
-            <div class="hint-text" id="cal-hint">
-              ${state.micTesting ? "Local mic test active (not transmitting to server) · Click bar to place gate threshold" : state.audio.state === "ready" ? `CoreAudio (${esc(state.audio.host ?? "macOS")}) · Mic permission: ${esc(micAuth)}` : esc(state.audio.message || state.audio.state)}
-            </div>
-          </div>
-          <div style="display:flex;gap:6px">
-            ${micAuth !== "authorized" ? `<button class="btn small danger" id="btn-req-mic">Grant Mic Access</button>` : ""}
-            <button class="btn small ${state.micTesting ? "primary" : ""}" id="btn-mic-test">
-              ${state.micTesting ? "Stop Test" : "Test Mic"}
-            </button>
-          </div>
-        </div>
+  const navItems: [SettingsTab, string][] = [
+    ["capture", "Capture"],
+    ["playback", "Playback"],
+    ["notifications", "Notifications"],
+    ["general", "General"],
+  ];
 
-        <div class="meter-track large" id="cal-meter-track" style="cursor:ew-resize" title="Click to set Noise Gate threshold">
-          <div class="meter-noise-floor" id="cal-noise-floor"></div>
-          <div class="meter-fill-raw" id="cal-fill-raw"></div>
-          <div class="meter-fill" id="cal-fill"></div>
-          <div class="meter-threshold" id="cal-threshold"></div>
-        </div>
-
-        <div class="calibration-stats">
-          <div class="cal-stat"><div class="k">Raw Input</div><div class="v" id="cal-in-db">-60.0 dB</div></div>
-          <div class="cal-stat"><div class="k">Processed Out</div><div class="v" id="cal-out-db">-60.0 dB</div></div>
-          <div class="cal-stat"><div class="k">Auto Volume</div><div class="v" id="cal-agc-val">1.00×</div></div>
-          <div class="cal-stat"><div class="k">Noise Gate</div><div class="v" id="cal-gate-val">CLOSED</div></div>
-        </div>
-      </div>
-
+  let bodyHtml = "";
+  if (tab === "capture") {
+    bodyHtml = `
       <div class="form-row-2">
         <div class="form-row">
-          <label class="form-label">Microphone Input</label>
+          <label class="form-label">
+            <span>Capture Device</span>
+            <a href="#" id="link-refresh-dev" style="color:var(--accent);text-decoration:none;font-size:11px">Refresh</a>
+          </label>
           <select class="select" id="set-input-dev">
             ${inputs.map((d) => `<option value="${esc(d.id)}" ${d.id === c.inputDevice ? "selected" : ""}>${esc(d.name)}</option>`).join("")}
           </select>
         </div>
         <div class="form-row">
-          <label class="form-label">
-            <span>Speakers Output</span>
-            <a href="#" id="link-refresh-dev" style="color:var(--accent);text-decoration:none;font-size:11px">Refresh</a>
-          </label>
-          <select class="select" id="set-output-dev">
-            ${outputs.map((d) => `<option value="${esc(d.id)}" ${d.id === c.outputDevice ? "selected" : ""}>${esc(d.name)}</option>`).join("")}
-          </select>
+          <label class="form-label">Transmission Mode</label>
+          <div class="segmented" id="set-talk-mode">
+            ${(["vad", "ptt", "toggle"] as TalkMode[])
+              .map(
+                (m) =>
+                  `<button type="button" data-val="${m}" class="${c.talkMode === m ? "active" : ""}">${m === "vad" ? "Voice Activation" : m === "ptt" ? "Push-To-Talk" : "Toggle"}</button>`,
+              )
+              .join("")}
+          </div>
         </div>
       </div>
 
       <div class="form-row-2">
         <div class="form-row">
-          <label class="form-label">Talk Mode</label>
-          <div class="segmented" id="set-talk-mode">
-            ${(["vad", "toggle", "ptt"] as TalkMode[])
-              .map(
-                (m) =>
-                  `<button type="button" data-val="${m}" class="${c.talkMode === m ? "active" : ""}">${m === "vad" ? "Voice Activation" : m === "toggle" ? "Toggle" : "Push to Talk"}</button>`,
-              )
-              .join("")}
-          </div>
+          <label class="form-label">Push-To-Talk Key</label>
+          <select class="select" id="set-ptt-key">
+            ${HOLD_KEYS.map((k) => `<option value="${k}" ${c.pttKey === k ? "selected" : ""}>${k.toUpperCase()}</option>`).join("")}
+          </select>
         </div>
-        <div class="form-row-2">
-          <div class="form-row">
-            <label class="form-label">PTT Hold Key</label>
-            <select class="select" id="set-ptt-key">
-              ${HOLD_KEYS.map((k) => `<option value="${k}" ${c.pttKey === k ? "selected" : ""}>${k.toUpperCase()}</option>`).join("")}
-            </select>
-          </div>
-          <div class="form-row">
-            <label class="form-label">Whisper Hold Key</label>
-            <select class="select" id="set-whisper-key">
-              ${HOLD_KEYS.map((k) => `<option value="${k}" ${c.whisperKey === k ? "selected" : ""}>${k.toUpperCase()}</option>`).join("")}
-            </select>
-          </div>
+        <div class="form-row">
+          <label class="form-label">Whisper Key</label>
+          <select class="select" id="set-whisper-key">
+            ${HOLD_KEYS.map((k) => `<option value="${k}" ${c.whisperKey === k ? "selected" : ""}>${k.toUpperCase()}</option>`).join("")}
+          </select>
         </div>
       </div>
 
-      <div class="welcome-section">
-        <div class="section-title">
-          <span>Auto Volume (Automatic Gain Control)</span>
-          <label class="check-row"><input type="checkbox" id="set-auto-volume" ${c.autoVolume ? "checked" : ""} /> Enabled</label>
-        </div>
-        ${
-          c.autoVolume
-            ? `
+      <div>
+        <div class="settings-group-title">Voice Activation &amp; Level Test</div>
+        <div class="settings-group" style="padding:12px;display:flex;flex-direction:column;gap:10px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <div>
+              <div class="setting-name" id="cal-gate" style="font-weight:600">Silent</div>
+              <div class="setting-desc">${state.micTesting ? "Testing locally — not transmitting to server · Drag bar to set threshold" : "Click Begin Test to check your microphone and set your activation threshold"}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px">
+              <span class="slider-val" id="cal-db">-60.0 dB</span>
+              ${micAuth !== "authorized" ? `<button class="btn small danger" id="btn-req-mic">Allow Mic</button>` : ""}
+              <button class="btn small ${state.micTesting ? "primary" : ""}" id="btn-mic-test">${state.micTesting ? "Stop Test" : "Begin Test"}</button>
+            </div>
+          </div>
+
+          <div class="meter-track large" id="cal-meter-track" style="cursor:ew-resize" title="Click or drag to adjust activation threshold">
+            <div class="meter-noise-floor" id="cal-noise-floor"></div>
+            <div class="meter-fill-raw" id="cal-fill-raw"></div>
+            <div class="meter-fill" id="cal-fill"></div>
+            <div class="meter-threshold" id="cal-threshold"></div>
+          </div>
+
           <div class="form-row-2">
             <div class="form-row">
-              <label class="form-label"><span>Target Output Level</span></label>
+              <label class="form-label"><span>${c.autoGate ? "Minimum Threshold" : "Activation Threshold"}</span></label>
               <div class="slider-row">
-                <input type="range" id="set-agc-target" min="0.05" max="0.45" step="0.01" value="${c.autoVolumeTarget}" />
-                <span class="slider-val" id="val-agc-target">${rmsToDb(c.autoVolumeTarget).toFixed(0)} dBFS</span>
+                <input type="range" class="mac-slider" id="set-vad-threshold" min="0.002" max="0.25" step="0.002" value="${Math.min(0.25, c.vadThreshold)}" />
+                <span class="slider-val" id="val-vad-threshold">${rmsToDb(c.vadThreshold).toFixed(0)} dB</span>
               </div>
             </div>
             <div class="form-row">
-              <label class="form-label"><span>Max Auto Gain Boost</span></label>
+              <label class="form-label"><span>Release Delay</span></label>
               <div class="slider-row">
-                <input type="range" id="set-agc-max" min="1.0" max="8.0" step="0.25" value="${c.autoVolumeMaxGain}" />
-                <span class="slider-val" id="val-agc-max">${c.autoVolumeMaxGain.toFixed(1)}×</span>
+                <input type="range" class="mac-slider" id="set-vad-hangover" min="0" max="1500" step="25" value="${c.vadHangoverMs}" />
+                <span class="slider-val" id="val-vad-hangover">${c.vadHangoverMs} ms</span>
               </div>
             </div>
-          </div>`
-            : `
-          <div class="form-row">
-            <label class="form-label"><span>Manual Input Gain</span></label>
-            <div class="slider-row">
-              <input type="range" id="set-input-gain" min="0.2" max="4.0" step="0.05" value="${c.inputGain}" />
-              <span class="slider-val" id="val-input-gain">${c.inputGain.toFixed(2)}×</span>
-            </div>
-          </div>`
-        }
+          </div>
+        </div>
       </div>
 
-      <div class="welcome-section">
-        <div class="section-title">
-          <span>Noise Gate &amp; Voice Activation Level</span>
-          <label class="check-row"><input type="checkbox" id="set-auto-gate" ${c.autoGate ? "checked" : ""} /> Auto Gate (Adaptive Noise Floor)</label>
-        </div>
-        <div class="form-row-2">
-          <div class="form-row">
-            <label class="form-label"><span>${c.autoGate ? "Minimum Gate Floor" : "Gate Threshold"}</span></label>
-            <div class="slider-row">
-              <input type="range" id="set-vad-threshold" min="0.002" max="0.25" step="0.002" value="${Math.min(0.25, c.vadThreshold)}" />
-              <span class="slider-val" id="val-vad-threshold">${rmsToDb(c.vadThreshold).toFixed(0)} dB</span>
+      <div>
+        <div class="settings-group-title">Audio Processing</div>
+        <div class="settings-group">
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Echo Cancellation</div>
+              <div class="setting-desc">Cancels speaker sound picked up by your microphone</div>
             </div>
+            ${macSwitch("set-aec", c.echoCancellation)}
           </div>
-          <div class="form-row">
-            <label class="form-label"><span>Gate Hold / Hangover</span></label>
-            <div class="slider-row">
-              <input type="range" id="set-vad-hangover" min="0" max="1500" step="25" value="${c.vadHangoverMs}" />
-              <span class="slider-val" id="val-vad-hangover">${c.vadHangoverMs} ms</span>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Echo Reduction</div>
+              <div class="setting-desc">Lowers incoming speaker volume while you are talking</div>
             </div>
+            ${macSwitch("set-echo-red", c.echoReduction)}
+          </div>
+          ${
+            c.echoReduction
+              ? `<div class="setting-row" style="padding-top:6px;padding-bottom:6px;background:var(--content-secondary)">
+                  <div class="setting-info"><div class="setting-desc">Reduce incoming playback by</div></div>
+                  <div class="slider-row" style="width:200px">
+                    <input type="range" class="mac-slider" id="set-echo-red-db" min="3" max="24" step="1" value="${c.echoReductionDb}" />
+                    <span class="slider-val" id="val-echo-red-db">-${c.echoReductionDb} dB</span>
+                  </div>
+                </div>`
+              : ""
+          }
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Remove Background Noise</div>
+              <div class="setting-desc">Suppresses steady fan, air conditioning, and ambient room noise</div>
+            </div>
+            ${macSwitch("set-noise-supp", c.noiseSuppression)}
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Automatic Volume Control</div>
+              <div class="setting-desc">Automatically balances quiet and loud speech to a consistent level</div>
+            </div>
+            ${macSwitch("set-auto-volume", c.autoVolume)}
+          </div>
+          ${
+            c.autoVolume
+              ? `<div class="setting-row" style="padding-top:6px;padding-bottom:6px;background:var(--content-secondary)">
+                  <div class="setting-info"><div class="setting-desc">Target output loudness</div></div>
+                  <div class="slider-row" style="width:200px">
+                    <input type="range" class="mac-slider" id="set-agc-target" min="0.05" max="0.45" step="0.01" value="${c.autoVolumeTarget}" />
+                    <span class="slider-val" id="val-agc-target">${rmsToDb(c.autoVolumeTarget).toFixed(0)} dB</span>
+                  </div>
+                </div>`
+              : `<div class="setting-row" style="padding-top:6px;padding-bottom:6px;background:var(--content-secondary)">
+                  <div class="setting-info"><div class="setting-desc">Manual microphone gain</div></div>
+                  <div class="slider-row" style="width:200px">
+                    <input type="range" class="mac-slider" id="set-input-gain" min="0.2" max="4.0" step="0.05" value="${c.inputGain}" />
+                    <span class="slider-val" id="val-input-gain">${c.inputGain.toFixed(2)}×</span>
+                  </div>
+                </div>`
+          }
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Adaptive Noise Gate</div>
+              <div class="setting-desc">Automatically adjusts voice activation above current room noise</div>
+            </div>
+            ${macSwitch("set-auto-gate", c.autoGate)}
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Noise Gate in Push-To-Talk</div>
+              <div class="setting-desc">Also blocks ambient silence while holding your talk key</div>
+            </div>
+            ${macSwitch("set-noise-gate", c.noiseGate)}
           </div>
         </div>
-        ${
-          c.autoGate
-            ? `
-          <div class="form-row">
-            <label class="form-label"><span>Auto Gate Sensitivity Margin (above room noise)</span></label>
-            <div class="slider-row">
-              <input type="range" id="set-autogate-margin" min="1.3" max="6.0" step="0.1" value="${c.autoGateMargin}" />
-              <span class="slider-val" id="val-autogate-margin">${c.autoGateMargin.toFixed(1)}×</span>
-            </div>
-          </div>`
-            : ""
-        }
-        <label class="check-row"><input type="checkbox" id="set-noise-gate" ${c.noiseGate ? "checked" : ""} /> Also apply Noise Gate while using Push-to-Talk or Toggle mode</label>
       </div>
-    `
-      : tab === "notifications"
-        ? `
-      <div class="form-grid">
-        <div class="form-row">
-          <label class="check-row"><input type="checkbox" id="set-sounds" ${c.sounds ? "checked" : ""} /> Play notification sound effects</label>
-          <div style="margin-top:4px"><button type="button" class="btn small" id="btn-test-sound">Test Sound</button></div>
+    `;
+  } else if (tab === "playback") {
+    bodyHtml = `
+      <div class="form-row">
+        <label class="form-label">
+          <span>Playback Device</span>
+          <a href="#" id="link-refresh-dev" style="color:var(--accent);text-decoration:none;font-size:11px">Refresh</a>
+        </label>
+        <select class="select" id="set-output-dev">
+          ${outputs.map((d) => `<option value="${esc(d.id)}" ${d.id === c.outputDevice ? "selected" : ""}>${esc(d.name)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="settings-group">
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Notification Sounds</div>
+            <div class="setting-desc">Play subtle audio cues for pokes, joins, leaves, and messages</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button type="button" class="btn small" id="btn-test-sound">Test</button>
+            ${macSwitch("set-sounds", c.sounds)}
+          </div>
         </div>
-        <div class="form-row">
-          <label class="form-label"><span>Notification Sound Volume</span></label>
-          <div class="slider-row">
-            <input type="range" id="set-sound-vol" min="0" max="1" step="0.05" value="${c.soundVolume}" />
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Sound Pack Volume</div>
+          </div>
+          <div class="slider-row" style="width:210px">
+            <input type="range" class="mac-slider" id="set-sound-vol" min="0" max="1" step="0.05" value="${c.soundVolume}" />
             <span class="slider-val" id="val-sound-vol">${Math.round(c.soundVolume * 100)}%</span>
           </div>
         </div>
-        <div class="form-row">
-          <label class="form-label">macOS Desktop Notifications (Pokes &amp; Private Messages)</label>
+      </div>
+    `;
+  } else if (tab === "notifications") {
+    bodyHtml = `
+      <div class="settings-group">
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">macOS Desktop Notifications</div>
+            <div class="setting-desc">Show system alerts for incoming pokes and private messages</div>
+          </div>
           <div class="segmented" id="set-desktop-notif">
             ${(["off", "unfocused", "always"] as const)
-              .map((m) => `<button type="button" data-val="${m}" class="${c.desktopNotifications === m ? "active" : ""}">${m === "off" ? "Off" : m === "unfocused" ? "When Unfocused" : "Always"}</button>`)
+              .map((m) => `<button type="button" data-val="${m}" class="${c.desktopNotifications === m ? "active" : ""}">${m === "off" ? "Off" : m === "unfocused" ? "Unfocused" : "Always"}</button>`)
               .join("")}
           </div>
         </div>
-        <div class="form-row">
-          <label class="check-row"><input type="checkbox" id="set-block-whispers" ${c.blockWhispers ? "checked" : ""} /> Block incoming whispers by default (except explicitly allowed users)</label>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Block Incoming Whispers</div>
+            <div class="setting-desc">Ignore whispers unless explicitly allowed per user</div>
+          </div>
+          ${macSwitch("set-block-whispers", c.blockWhispers)}
         </div>
       </div>
-    `
-        : `
-      <div class="form-grid">
-        <div class="form-row">
-          <label class="form-label">Appearance Theme</label>
+    `;
+  } else {
+    bodyHtml = `
+      <div class="settings-group">
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Appearance</div>
+            <div class="setting-desc">Syncs with native macOS window glass and color scheme</div>
+          </div>
           <div class="segmented" id="set-theme">
-            ${(["auto", "dark", "light"] as ThemeMode[])
-              .map((m) => `<button type="button" data-val="${m}" class="${c.theme === m ? "active" : ""}">${m === "auto" ? "Follow macOS" : m === "dark" ? "Dark" : "Light"}</button>`)
+            ${(["auto", "light", "dark"] as ThemeMode[])
+              .map((m) => `<button type="button" data-val="${m}" class="${c.theme === m ? "active" : ""}">${m === "auto" ? "Auto" : m === "light" ? "Light" : "Dark"}</button>`)
               .join("")}
           </div>
         </div>
-        <div class="form-row-2">
-          <div class="form-row">
-            <label class="form-label">Default Nickname</label>
-            <input class="input" id="set-nickname" value="${esc(c.nickname)}" />
-          </div>
-          <div class="form-row">
-            <label class="form-label">Default Identity Profile</label>
-            <select class="select" id="set-default-id">
-              ${state.identities.map((id) => `<option value="${esc(id.name)}" ${id.name === c.defaultIdentity ? "selected" : ""}>${esc(id.name)}</option>`).join("")}
-            </select>
-          </div>
+        <div class="setting-row">
+          <div class="setting-info"><div class="setting-name">Default Nickname</div></div>
+          <input class="input" id="set-nickname" style="width:200px" value="${esc(c.nickname)}" />
         </div>
-        <div class="form-row">
-          <label class="form-label">Download Folder</label>
-          <div class="input-with-btn">
-            <input class="input" id="set-download-dir" value="${esc(c.downloadDir)}" />
+        <div class="setting-row">
+          <div class="setting-info"><div class="setting-name">Default Identity</div></div>
+          <select class="select" id="set-default-id" style="width:200px">
+            ${state.identities.map((id) => `<option value="${esc(id.name)}" ${id.name === c.defaultIdentity ? "selected" : ""}>${esc(id.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Download Folder</div>
+            <div class="setting-desc">${esc(c.downloadDir)}</div>
+          </div>
+          <div style="display:flex;gap:6px">
             <button type="button" class="btn small" id="btn-pick-dl">Choose…</button>
             <button type="button" class="btn small" id="btn-reveal-dl">Reveal</button>
           </div>
         </div>
-        <label class="check-row"><input type="checkbox" id="set-show-query" ${c.showQueryClients ? "checked" : ""} /> Show ServerQuery clients in channel tree</label>
-        <label class="check-row"><input type="checkbox" id="set-auto-update" ${c.autoUpdate ? "checked" : ""} /> Check for updates automatically</label>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Show ServerQuery Clients</div>
+            <div class="setting-desc">Display automated ServerQuery connections in the channel tree</div>
+          </div>
+          ${macSwitch("set-show-query", c.showQueryClients)}
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Automatic Updates</div>
+            <div class="setting-desc">Check for new releases in the background</div>
+          </div>
+          ${macSwitch("set-auto-update", c.autoUpdate)}
+        </div>
       </div>
     `;
+  }
 
   el.innerHTML = `
-    ${headerHtml("Settings")}
-    <div class="settings-tabs">
-      <button class="settings-tab ${tab === "voice" ? "active" : ""}" data-tab="voice">Voice, Auto Volume &amp; Gate</button>
-      <button class="settings-tab ${tab === "notifications" ? "active" : ""}" data-tab="notifications">Notifications</button>
-      <button class="settings-tab ${tab === "general" ? "active" : ""}" data-tab="general">General &amp; Appearance</button>
+    ${headerHtml("Preferences")}
+    <div class="modal-body no-pad">
+      <div class="md-split" style="grid-template-columns:165px 1fr;max-height:68vh">
+        <div class="md-list-col">
+          <div class="md-list">
+            ${navItems
+              .map(
+                ([k, label]) => `
+              <button class="md-item ${tab === k ? "active" : ""}" data-tab="${k}">
+                <span class="md-title">${label}</span>
+              </button>`,
+              )
+              .join("")}
+          </div>
+        </div>
+        <div class="md-detail-col">${bodyHtml}</div>
+      </div>
     </div>
-    <div class="modal-body">${tabContent}</div>
     <div class="modal-footer">
-      <span class="hint-text" style="margin-right:auto">All changes save automatically</span>
+      <span class="hint-text" style="margin-right:auto">Changes save automatically</span>
       <button class="btn primary" data-close>Done</button>
     </div>
   `;
 
   wireClose(el, cb);
-  el.querySelectorAll<HTMLElement>(".settings-tab").forEach((b) =>
-    b.addEventListener("click", () => cb.openModal({ kind: "settings", tab: b.dataset.tab as "voice" | "notifications" | "general" })),
+  el.querySelectorAll<HTMLElement>("[data-tab]").forEach((b) =>
+    b.addEventListener("click", () => cb.openModal({ kind: "settings", tab: b.dataset.tab as SettingsTab })),
   );
 
-  if (tab === "voice") {
+  el.querySelector("#link-refresh-dev")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    cb.send("refreshDevices");
+  });
+
+  if (tab === "capture") {
     updateSettingsVoiceMeter(el, state.voice);
 
     el.querySelector("#btn-req-mic")?.addEventListener("click", () => window.tsNative?.requestMicPermission());
     el.querySelector("#btn-mic-test")?.addEventListener("click", () => cb.send("setMicTest", { enabled: !state.micTesting }));
+
     el.querySelector<HTMLElement>("#cal-meter-track")?.addEventListener("mousedown", (e) => {
       const track = e.currentTarget as HTMLElement;
       const applyFromX = (clientX: number) => {
@@ -775,16 +1036,10 @@ function renderSettingsModal(
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
     });
-    el.querySelector("#link-refresh-dev")?.addEventListener("click", (e) => {
-      e.preventDefault();
-      cb.send("refreshDevices");
-    });
 
-    const inSel = el.querySelector<HTMLSelectElement>("#set-input-dev");
-    const outSel = el.querySelector<HTMLSelectElement>("#set-output-dev");
-    inSel?.addEventListener("change", () => cb.send("setDevices", { input: inSel.value, output: outSel?.value ?? c.outputDevice }));
-    outSel?.addEventListener("change", () => cb.send("setDevices", { input: inSel?.value ?? c.inputDevice, output: outSel.value }));
-
+    el.querySelector<HTMLSelectElement>("#set-input-dev")?.addEventListener("change", (e) =>
+      cb.send("setDevices", { input: (e.target as HTMLSelectElement).value, output: c.outputDevice }),
+    );
     el.querySelectorAll<HTMLElement>("#set-talk-mode button").forEach((b) =>
       b.addEventListener("click", () => cb.send("setConfig", { patch: { talkMode: b.dataset.val } })),
     );
@@ -793,30 +1048,6 @@ function renderSettingsModal(
     );
     el.querySelector<HTMLSelectElement>("#set-whisper-key")?.addEventListener("change", (e) =>
       cb.send("setConfig", { patch: { whisperKey: (e.target as HTMLSelectElement).value as HoldKey } }),
-    );
-    el.querySelector<HTMLInputElement>("#set-auto-volume")?.addEventListener("change", (e) =>
-      cb.send("setConfig", { patch: { autoVolume: (e.target as HTMLInputElement).checked } }),
-    );
-    el.querySelector<HTMLInputElement>("#set-agc-target")?.addEventListener("input", (e) => {
-      const v = Number((e.target as HTMLInputElement).value);
-      const lbl = el.querySelector("#val-agc-target");
-      if (lbl) lbl.textContent = `${rmsToDb(v).toFixed(0)} dBFS`;
-      cb.send("setConfig", { patch: { autoVolumeTarget: v } });
-    });
-    el.querySelector<HTMLInputElement>("#set-agc-max")?.addEventListener("input", (e) => {
-      const v = Number((e.target as HTMLInputElement).value);
-      const lbl = el.querySelector("#val-agc-max");
-      if (lbl) lbl.textContent = `${v.toFixed(1)}×`;
-      cb.send("setConfig", { patch: { autoVolumeMaxGain: v } });
-    });
-    el.querySelector<HTMLInputElement>("#set-input-gain")?.addEventListener("input", (e) => {
-      const v = Number((e.target as HTMLInputElement).value);
-      const lbl = el.querySelector("#val-input-gain");
-      if (lbl) lbl.textContent = `${v.toFixed(2)}×`;
-      cb.send("setConfig", { patch: { inputGain: v } });
-    });
-    el.querySelector<HTMLInputElement>("#set-auto-gate")?.addEventListener("change", (e) =>
-      cb.send("setConfig", { patch: { autoGate: (e.target as HTMLInputElement).checked } }),
     );
     el.querySelector<HTMLInputElement>("#set-vad-threshold")?.addEventListener("input", (e) => {
       const v = Number((e.target as HTMLInputElement).value);
@@ -830,16 +1061,46 @@ function renderSettingsModal(
       if (lbl) lbl.textContent = `${v} ms`;
       cb.send("setConfig", { patch: { vadHangoverMs: v } });
     });
-    el.querySelector<HTMLInputElement>("#set-autogate-margin")?.addEventListener("input", (e) => {
+    el.querySelector<HTMLInputElement>("#set-aec")?.addEventListener("change", (e) =>
+      cb.send("setConfig", { patch: { echoCancellation: (e.target as HTMLInputElement).checked } }),
+    );
+    el.querySelector<HTMLInputElement>("#set-echo-red")?.addEventListener("change", (e) =>
+      cb.send("setConfig", { patch: { echoReduction: (e.target as HTMLInputElement).checked } }),
+    );
+    el.querySelector<HTMLInputElement>("#set-echo-red-db")?.addEventListener("input", (e) => {
       const v = Number((e.target as HTMLInputElement).value);
-      const lbl = el.querySelector("#val-autogate-margin");
-      if (lbl) lbl.textContent = `${v.toFixed(1)}×`;
-      cb.send("setConfig", { patch: { autoGateMargin: v } });
+      const lbl = el.querySelector("#val-echo-red-db");
+      if (lbl) lbl.textContent = `-${v} dB`;
+      cb.send("setConfig", { patch: { echoReductionDb: v } });
     });
+    el.querySelector<HTMLInputElement>("#set-noise-supp")?.addEventListener("change", (e) =>
+      cb.send("setConfig", { patch: { noiseSuppression: (e.target as HTMLInputElement).checked } }),
+    );
+    el.querySelector<HTMLInputElement>("#set-auto-volume")?.addEventListener("change", (e) =>
+      cb.send("setConfig", { patch: { autoVolume: (e.target as HTMLInputElement).checked } }),
+    );
+    el.querySelector<HTMLInputElement>("#set-agc-target")?.addEventListener("input", (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      const lbl = el.querySelector("#val-agc-target");
+      if (lbl) lbl.textContent = `${rmsToDb(v).toFixed(0)} dB`;
+      cb.send("setConfig", { patch: { autoVolumeTarget: v } });
+    });
+    el.querySelector<HTMLInputElement>("#set-input-gain")?.addEventListener("input", (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      const lbl = el.querySelector("#val-input-gain");
+      if (lbl) lbl.textContent = `${v.toFixed(2)}×`;
+      cb.send("setConfig", { patch: { inputGain: v } });
+    });
+    el.querySelector<HTMLInputElement>("#set-auto-gate")?.addEventListener("change", (e) =>
+      cb.send("setConfig", { patch: { autoGate: (e.target as HTMLInputElement).checked } }),
+    );
     el.querySelector<HTMLInputElement>("#set-noise-gate")?.addEventListener("change", (e) =>
       cb.send("setConfig", { patch: { noiseGate: (e.target as HTMLInputElement).checked } }),
     );
-  } else if (tab === "notifications") {
+  } else if (tab === "playback") {
+    el.querySelector<HTMLSelectElement>("#set-output-dev")?.addEventListener("change", (e) =>
+      cb.send("setDevices", { input: c.inputDevice, output: (e.target as HTMLSelectElement).value }),
+    );
     el.querySelector<HTMLInputElement>("#set-sounds")?.addEventListener("change", (e) =>
       cb.send("setConfig", { patch: { sounds: (e.target as HTMLInputElement).checked } }),
     );
@@ -850,6 +1111,7 @@ function renderSettingsModal(
       if (lbl) lbl.textContent = `${Math.round(v * 100)}%`;
       cb.send("setConfig", { patch: { soundVolume: v } });
     });
+  } else if (tab === "notifications") {
     el.querySelectorAll<HTMLElement>("#set-desktop-notif button").forEach((b) =>
       b.addEventListener("click", () => cb.send("setConfig", { patch: { desktopNotifications: b.dataset.val } })),
     );
@@ -871,10 +1133,6 @@ function renderSettingsModal(
     el.querySelector<HTMLSelectElement>("#set-default-id")?.addEventListener("change", (e) =>
       cb.send("setConfig", { patch: { defaultIdentity: (e.target as HTMLSelectElement).value } }),
     );
-    el.querySelector<HTMLInputElement>("#set-download-dir")?.addEventListener("change", (e) => {
-      const v = (e.target as HTMLInputElement).value.trim();
-      if (v) cb.send("setConfig", { patch: { downloadDir: v } });
-    });
     el.querySelector("#btn-pick-dl")?.addEventListener("click", () => {
       const dir = window.tsNative?.pickFile("Choose Download Folder", true, "") ?? "";
       if (dir) cb.send("setConfig", { patch: { downloadDir: dir } });
@@ -889,31 +1147,33 @@ function renderSettingsModal(
   }
 }
 
+// ---- Standard TS3 Action Modals ----
+
 function renderHelpModal(el: HTMLElement, cb: DialogCallbacks): void {
   const rows: [string, string][] = [
-    ["⌘N", "Connect to a TeamSpeak server / Bookmarks"],
-    ["⌘, / F2", "Open Voice Calibration & Settings"],
-    ["F1", "Show this Help dialog"],
+    ["⌘S / ⌘N", "Connect to a TeamSpeak server"],
+    ["⌘B", "Manage Bookmarks"],
+    ["⌘I", "Manage Identities"],
+    ["⌘, / F2", "Open Preferences (Capture, Echo Cancellation, Playback)"],
+    ["F1", "Show Shortcuts & Help"],
     ["⌘Q", "Quit TuimSpeak"],
     ["Double-click channel", "Join channel"],
     ["Double-click user", "Open private chat"],
-    ["Right-click row", "Context menu (volume, whisper, poke, kick, ban, groups, files)"],
-    ["Drag user → channel", "Move user into channel (or join channel if dragging yourself)"],
-    ["Hold PTT / Whisper key", "Native macOS press-and-release hold (F8 / F9 default)"],
-    ["Click meter in dock", "Open live Auto Volume / Level / Noise Gate calibration"],
+    ["Right-click row", "Context menu (volume, whisper, poke, moderation, files)"],
+    ["Drag user → channel", "Move user into channel"],
+    ["Ctrl+X / Ctrl+D", "Mute Microphone / Mute Speakers"],
+    ["PTT / Whisper key", "Hold to talk / whisper (F9 / F8 default)"],
   ];
   el.innerHTML = `
-    ${headerHtml("TuimSpeak Help & Shortcuts")}
+    ${headerHtml("Keyboard Shortcuts & Help")}
     <div class="modal-body">
       <table class="data-table">
         <tbody>
-          ${rows.map(([k, v]) => `<tr><td style="font-weight:700;color:var(--accent);width:210px">${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}
+          ${rows.map(([k, v]) => `<tr><td style="font-weight:600;color:var(--accent);width:170px">${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}
         </tbody>
       </table>
     </div>
-    <div class="modal-footer">
-      <button class="btn primary" data-close>Close</button>
-    </div>
+    <div class="modal-footer"><button class="btn primary" data-close>Close</button></div>
   `;
   wireClose(el, cb);
 }
@@ -928,7 +1188,7 @@ function renderAwayModal(el: HTMLElement, state: AppViewState, cb: DialogCallbac
         ${presets.map((p) => `<button type="button" class="btn small" data-preset="${esc(p)}">${esc(p)}</button>`).join("")}
       </div>
       <div class="form-row">
-        <label class="form-label">Custom Away Message</label>
+        <label class="form-label">Away Message</label>
         <input class="input" name="msg" placeholder="Optional message" value="${esc(active?.awayMessage ?? "")}" />
       </div>
     </form>
@@ -1003,25 +1263,25 @@ function renderVolumeModal(
 ): void {
   const client: ClientInfo | undefined = sess?.snapshot?.clients.find((c) => c.id === modal.clientId);
   if (!client) {
-    el.innerHTML = `${headerHtml("User Volume")}<div class="modal-body"><div class="hint-text">That user is no longer connected.</div></div><div class="modal-footer"><button class="btn primary" data-close>Close</button></div>`;
+    el.innerHTML = `${headerHtml("Client Volume")}<div class="modal-body"><div class="hint-text">Client disconnected.</div></div><div class="modal-footer"><button class="btn primary" data-close>Close</button></div>`;
     wireClose(el, cb);
     return;
   }
   const vol = state.config.volumes[client.uid] ?? 1;
   el.innerHTML = `
-    ${headerHtml(`Volume — ${client.name}`)}
+    ${headerHtml(`Change Volume — ${client.name}`)}
     <div class="modal-body">
       <div class="form-row">
-        <label class="form-label"><span>Playback Volume (stored by UID)</span></label>
+        <label class="form-label">Playback Volume (saved per user)</label>
         <div class="slider-row">
-          <input type="range" id="user-vol-slider" min="0" max="2" step="0.1" value="${vol}" />
+          <input type="range" class="mac-slider" id="user-vol-slider" min="0" max="2" step="0.05" value="${vol}" />
           <span class="slider-val" id="user-vol-val">${vol === 0 ? "Muted" : `${Math.round(vol * 100)}%`}</span>
         </div>
       </div>
     </div>
     <div class="modal-footer">
-      <button class="btn" id="btn-vol-mute">${vol === 0 ? "Unmute" : "Mute Locally"}</button>
-      <button class="btn" id="btn-vol-reset">100%</button>
+      <button class="btn" id="btn-vol-mute">${vol === 0 ? "Unmute" : "Mute Client"}</button>
+      <button class="btn" id="btn-vol-reset">Reset 100%</button>
       <button class="btn primary" data-close>Done</button>
     </div>
   `;
@@ -1166,7 +1426,7 @@ function renderComplaintsModal(el: HTMLElement, sess: SessionViewState | undefin
   if (!sess) return cb.closeModal();
   const list = sess.complaints;
   el.innerHTML = `
-    ${headerHtml("Complaints")}
+    ${headerHtml("Complaints List")}
     <div class="modal-body">
       ${
         list === null
@@ -1289,11 +1549,11 @@ function renderOfflineMessagesModal(el: HTMLElement, sess: SessionViewState | un
       ${headerHtml(open.subject || "(no subject)")}
       <div class="modal-body">
         <div class="hint-text">From <code>${esc(open.clientUid)}</code> · ${esc(open.timestamp)}</div>
-        <div style="white-space:pre-wrap;padding:12px;background:var(--surface-subtle);border-radius:8px;border:1px solid var(--border);-webkit-user-select:text">${esc(open.message)}</div>
+        <div style="white-space:pre-wrap;padding:12px;background:var(--card-bg);border-radius:8px;border:1px solid var(--border);-webkit-user-select:text">${esc(open.message)}</div>
       </div>
       <div class="modal-footer">
         <button class="btn danger" id="om-del">Delete</button>
-        <button class="btn primary" id="om-back">Back to Inbox</button>
+        <button class="btn primary" id="om-back">Back</button>
       </div>
     `;
     wireClose(el, cb);
@@ -1316,9 +1576,9 @@ function renderOfflineMessagesModal(el: HTMLElement, sess: SessionViewState | un
                   .map(
                     (m) => `
                   <div class="list-item clickable" data-om-open="${m.messageId}">
-                    <div class="bookmark-meta">
-                      <div class="bookmark-name">${m.isRead ? "" : "● "}${esc(m.subject || "(no subject)")}</div>
-                      <div class="bookmark-addr">${esc(m.timestamp)} · ${esc(m.clientUid)}</div>
+                    <div style="min-width:0;flex:1">
+                      <div style="font-weight:${m.isRead ? 400 : 600}">${m.isRead ? "" : "● "}${esc(m.subject || "(no subject)")}</div>
+                      <div class="hint-text">${esc(m.timestamp)} · ${esc(m.clientUid)}</div>
                     </div>
                     <button class="btn small danger" data-om-del="${m.messageId}">Delete</button>
                   </div>`,
@@ -1351,16 +1611,10 @@ function renderSendOfflineMessageModal(
   cb: DialogCallbacks,
 ): void {
   el.innerHTML = `
-    ${headerHtml(`Send Offline Message to ${modal.name}`)}
+    ${headerHtml(`Offline Message to ${modal.name}`)}
     <form class="modal-body" id="som-form">
-      <div class="form-row">
-        <label class="form-label">Subject</label>
-        <input class="input" name="subject" required />
-      </div>
-      <div class="form-row">
-        <label class="form-label">Message</label>
-        <textarea class="textarea" name="text" required></textarea>
-      </div>
+      <div class="form-row"><label class="form-label">Subject</label><input class="input" name="subject" required /></div>
+      <div class="form-row"><label class="form-label">Message</label><textarea class="textarea" name="text" required></textarea></div>
     </form>
     <div class="modal-footer">
       <button type="button" class="btn" data-close>Cancel</button>
@@ -1385,13 +1639,13 @@ function renderEditServerModal(el: HTMLElement, sess: SessionViewState | undefin
       <div class="form-row"><label class="form-label">Server Name</label><input class="input" name="name" value="${esc(s.serverName)}" /></div>
       <div class="form-row"><label class="form-label">Welcome Message</label><textarea class="textarea" name="welcome">${esc(s.welcomeMessage)}</textarea></div>
       <div class="form-row-2">
-        <div class="form-row"><label class="form-label">New Password (blank keeps current)</label><input class="input" type="password" name="password" /></div>
+        <div class="form-row"><label class="form-label">New Password</label><input class="input" type="password" name="password" placeholder="Leave blank to keep" /></div>
         <div class="form-row"><label class="form-label">Max Clients</label><input class="input" type="number" name="max" value="${s.serverMaxClients || ""}" /></div>
       </div>
     </form>
     <div class="modal-footer">
       <button type="button" class="btn" data-close>Cancel</button>
-      <button type="submit" form="es-form" class="btn primary">Save Changes</button>
+      <button type="submit" form="es-form" class="btn primary">Apply</button>
     </div>
   `;
   wireClose(el, cb);
@@ -1418,7 +1672,7 @@ function renderQueryLoginModal(
   cb: DialogCallbacks,
 ): void {
   el.innerHTML = `
-    ${headerHtml("ServerQuery Admin Login")}
+    ${headerHtml("ServerQuery Login")}
     <form class="modal-body" id="ql-form">
       <div class="form-row"><label class="form-label">Username</label><input class="input" name="user" required autocomplete="off" /></div>
       <div class="form-row"><label class="form-label">Password</label><input class="input" type="password" name="password" required /></div>
@@ -1440,7 +1694,6 @@ function renderQueryLoginModal(
 function renderFilesModal(
   el: HTMLElement,
   modal: Extract<ModalSpec, { kind: "files" }>,
-  _state: AppViewState,
   sess: SessionViewState | undefined,
   cb: DialogCallbacks,
 ): void {
@@ -1454,13 +1707,13 @@ function renderFilesModal(
   const transfers = sess.transfers.filter((t) => t.cid === modal.channelId).slice(-4);
 
   el.innerHTML = `
-    ${headerHtml(`Channel Files — ${chName}`)}
+    ${headerHtml(`File Browser — ${chName}`)}
     <div class="modal-body">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
         <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--accent)">${esc(path)}</div>
         <div style="display:flex;gap:6px">
           ${path !== "/" ? `<button class="btn small" id="f-up">↑ Up</button>` : ""}
-          <button class="btn small primary" id="f-upload">Upload File…</button>
+          <button class="btn small primary" id="f-upload">Upload…</button>
           <button class="btn small" id="f-mkdir">New Folder</button>
           <button class="btn small" id="f-refresh">Refresh</button>
         </div>
@@ -1470,7 +1723,7 @@ function renderFilesModal(
         !loaded
           ? `<div class="hint-text">Loading directory…</div>`
           : entries.length === 0
-            ? `<div class="hint-text">Empty directory.</div>`
+            ? `<div class="hint-text">Empty folder.</div>`
             : `
           <table class="data-table">
             <thead><tr><th>Name</th><th>Size</th><th>Modified</th><th>Actions</th></tr></thead>
@@ -1481,10 +1734,10 @@ function renderFilesModal(
                 <tr>
                   <td>
                     <span class="${e.isFile ? "" : "chat-link"}" data-open-idx="${i}" style="font-weight:${e.isFile ? 400 : 600}">
-                      ${e.isFile ? "📄" : "📁"} ${esc(e.name)}
+                      ${esc(e.name)}
                     </span>
                   </td>
-                  <td style="font-variant-numeric:tabular-nums">${e.isFile ? esc(formatBytes(e.size)) : "—"}</td>
+                  <td style="font-variant-numeric:tabular-nums">${e.isFile ? esc(formatBytes(e.size)) : "Folder"}</td>
                   <td style="color:var(--text-muted)">${esc(e.timestamp)}</td>
                   <td>
                     <div style="display:flex;gap:4px">
@@ -1502,8 +1755,11 @@ function renderFilesModal(
 
       ${
         transfers.length > 0
-          ? `<div class="welcome-section">
-              <div class="section-title"><span>Transfers</span><button class="btn small" id="f-clear-tx">Clear Done</button></div>
+          ? `<div class="settings-group" style="padding:10px 12px;display:flex;flex-direction:column;gap:6px">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <span class="settings-group-title" style="margin:0">Transfers</span>
+                <button class="btn small" id="f-clear-tx">Clear Done</button>
+              </div>
               ${transfers
                 .map((t) => {
                   const pct = t.size > 0 ? Math.min(100, Math.round((t.done / t.size) * 100)) : t.state === "done" ? 100 : 0;
@@ -1635,7 +1891,7 @@ function renderMovePickerModal(
       .map(
         ({ channel, depth }) => `
       <div class="list-item clickable" data-cid="${channel.id}" style="padding-left:${12 + (depth - 1) * 16}px">
-        <span>${esc(channel.name)}${channel.hasPassword ? " 🔒" : ""}</span>
+        <span>${esc(channel.name)}</span>
         ${channel.id === client.channel ? `<span class="hint-text">Current</span>` : `<button class="btn small">Move</button>`}
       </div>`,
       )
