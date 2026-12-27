@@ -59,4 +59,11 @@ for (const bin of ["ts-connector", "tuim-audio"]) {
 // Ad-hoc sign the bundle so macOS Gatekeeper / TCC treats it cleanly
 spawnSync("codesign", ["--force", "--deep", "--sign", "-", appDest], { stdio: "inherit" });
 
+// Refresh LaunchServices & IconServices registration so Control Center / Dock pick up AppIcon.icns immediately
+spawnSync(
+  "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+  ["-f", appDest],
+  { stdio: "ignore" },
+);
+
 console.log(`\nDone! Launch with:\n  open "${appDest}"\n  # or demo mode:\n  "${join(macosDest, "TuimSpeak")}" --demo`);

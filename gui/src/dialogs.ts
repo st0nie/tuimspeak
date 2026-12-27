@@ -219,7 +219,6 @@ function headerHtml(title: string): string {
   return `
     <div class="modal-header">
       <h2 class="modal-title">${esc(title)}</h2>
-      <button class="tb-icon" data-close title="Close (Esc)">×</button>
     </div>
   `;
 }
