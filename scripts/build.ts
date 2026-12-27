@@ -3,16 +3,20 @@
  * Full release packager for macOS:
  *   1. Builds GUI assets + Ultralight TuimSpeak.app
  *   2. Compiles src/main.ts into standalone tuimspeak-core binary
- *   3. Copies tuimspeak-core, ts-connector, tuim-audio into dist/TuimSpeak.app/Contents/MacOS/
+ *   3. Bundles ts-connector into Contents/MacOS/ and tuim-audio inside an LSUIElement
+ *      Helper .app bundle (Contents/Helpers/TuimSpeak Audio.app) with AppIcon so
+ *      macOS Control Center displays the real TuimSpeak icon for microphone usage.
  */
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const root = resolve(import.meta.dir, "..");
 const distDir = join(root, "dist");
 const appDest = join(distDir, "TuimSpeak.app");
-const macosDest = join(appDest, "Contents", "MacOS");
+const contentsDest = join(appDest, "Contents");
+const macosDest = join(contentsDest, "MacOS");
+const resourcesDest = join(contentsDest, "Resources");
 
 function run(cmd: string, args: string[]) {
   const res = spawnSync(cmd, args, { stdio: "inherit", cwd: root });
@@ -48,36 +52,78 @@ if (!buildRes.success) {
   process.exit(1);
 }
 
-// Bundle Rust helpers next to executable
-for (const bin of ["ts-connector", "tuim-audio"]) {
-  const src = join(nativeRelease, bin);
-  const dst = join(macosDest, bin);
-  copyFileSync(src, dst);
-  chmodSync(dst, 0o755);
-}
+// Bundle ts-connector next to executable
+copyFileSync(join(nativeRelease, "ts-connector"), join(macosDest, "ts-connector"));
+chmodSync(join(macosDest, "ts-connector"), 0o755);
 
-// Ad-hoc sign inside-out so helper binaries (especially tuim-audio) share com.tuimspeak.macos
-// instead of getting random auto-generated signing IDs (so macOS Control Center resolves our app icon).
-const frameworksDir = join(appDest, "Contents", "Frameworks");
+// Package tuim-audio inside a proper LSUIElement Helper .app bundle with AppIcon.icns & Assets.car
+// so macOS Control Center Microphone Mode resolves the real TuimSpeak icon instead of a generic blueprint.
+const helperApp = join(contentsDest, "Helpers", "TuimSpeak Audio.app");
+const helperMacos = join(helperApp, "Contents", "MacOS");
+const helperRes = join(helperApp, "Contents", "Resources");
+mkdirSync(helperMacos, { recursive: true });
+mkdirSync(helperRes, { recursive: true });
+copyFileSync(join(nativeRelease, "tuim-audio"), join(helperMacos, "tuim-audio"));
+chmodSync(join(helperMacos, "tuim-audio"), 0o755);
+for (const iconFile of ["AppIcon.icns", "Assets.car"]) {
+  const src = join(resourcesDest, iconFile);
+  if (existsSync(src)) copyFileSync(src, join(helperRes, iconFile));
+}
+writeFileSync(
+  join(helperApp, "Contents", "Info.plist"),
+  `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>tuim-audio</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.tuimspeak.macos.audio</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>TuimSpeak</string>
+  <key>CFBundleDisplayName</key>
+  <string>TuimSpeak</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon.icns</string>
+  <key>CFBundleIconName</key>
+  <string>AppIcon</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.2.0</string>
+  <key>CFBundleVersion</key>
+  <string>4</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>TuimSpeak needs microphone access for TeamSpeak voice chat and Apple Voice Processing.</string>
+</dict>
+</plist>
+`,
+);
+
+// Ad-hoc sign inside-out cleanly: Frameworks -> Helper .app -> MacOS binaries -> outer TuimSpeak.app
+const frameworksDir = join(contentsDest, "Frameworks");
 if (existsSync(frameworksDir)) {
   spawnSync("sh", ["-c", `find "${frameworksDir}" -name '*.dylib' -exec codesign --force --sign - {} +`], {
     stdio: "inherit",
   });
 }
-for (const bin of ["tuimspeak-core", "ts-connector", "tuim-audio"]) {
-  spawnSync(
-    "codesign",
-    ["--force", "--sign", "-", "--identifier", "com.tuimspeak.macos", join(macosDest, bin)],
-    { stdio: "inherit" },
-  );
+spawnSync("codesign", ["--force", "--sign", "-", helperApp], { stdio: "inherit" });
+for (const bin of ["tuimspeak-core", "ts-connector"]) {
+  spawnSync("codesign", ["--force", "--sign", "-", join(macosDest, bin)], { stdio: "inherit" });
 }
 spawnSync("codesign", ["--force", "--sign", "-", appDest], { stdio: "inherit" });
 
-// Refresh LaunchServices & IconServices registration so Control Center / Dock pick up AppIcon.icns immediately
-spawnSync(
-  "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
-  ["-f", appDest],
-  { stdio: "ignore" },
-);
+// Refresh LaunchServices registration for both main app and audio helper bundle
+const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+spawnSync(lsregister, ["-f", helperApp], { stdio: "ignore" });
+spawnSync(lsregister, ["-f", appDest], { stdio: "ignore" });
 
 console.log(`\nDone! Launch with:\n  open "${appDest}"\n  # or demo mode:\n  "${join(macosDest, "TuimSpeak")}" --demo`);

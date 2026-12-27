@@ -342,6 +342,10 @@ void SetupMacAppIntegration(void* nsWindowHandle, MacAppCallbacks callbacks) {
       [win setReleasedWhenClosed:NO];
       [win setStyleMask:([win styleMask] | NSWindowStyleMaskTitled | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable)];
       [win setCollectionBehavior:([win collectionBehavior] | NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorManaged)];
+      [win setMinSize:NSMakeSize(780, 520)];
+      // Remember window size & position across launches natively via NSUserDefaults
+      [win setFrameUsingName:@"TuimSpeakMainWindow"];
+      [win setFrameAutosaveName:@"TuimSpeakMainWindow"];
 
       // Keep traffic lights fully active: yellow minimizes to Dock, red hides to background (keeps voice alive!)
       NSButton* minBtn = [win standardWindowButton:NSWindowMiniaturizeButton];
