@@ -150,6 +150,8 @@ export class VoiceEngine {
   echoReduction: boolean;
   echoReductionDb: number;
   noiseSuppression: boolean;
+  /** True when macOS CoreAudio VoiceProcessingIO is providing hardware AEC. */
+  hardwareAec = false;
 
   /** Mic muted: nothing is sent, whatever the mode. */
   muted = false;
@@ -163,6 +165,8 @@ export class VoiceEngine {
   private readonly ducker = new PlaybackDucker();
   private readonly denoiser = new NoiseSuppressor();
   private gotPlaybackThisTick = false;
+  /** Smoothed RMS of recent far-end playback audio (with acoustic reverb-tail decay). */
+  private farEndLevel = 0;
 
   // High-pass detector filter state (80 Hz)
   private hpPrevIn = 0;
@@ -210,9 +214,12 @@ export class VoiceEngine {
    */
   processPlayback(stereoPcm: Buffer): Buffer {
     const out = this.ducker.process(stereoPcm, this.echoReduction, this.talking && !this.muted, this.echoReductionDb);
-    if (this.echoCancellation) {
+    const playRms = frameRms(out);
+    // Track far-end level with fast rise so VAD echo guard engages immediately when someone talks.
+    this.farEndLevel = Math.max(playRms, this.farEndLevel * 0.85);
+    this.gotPlaybackThisTick = true;
+    if (this.echoCancellation && !this.hardwareAec) {
       this.aec.feedPlayback(out);
-      this.gotPlaybackThisTick = true;
     }
     return out;
   }
@@ -299,9 +306,14 @@ export class VoiceEngine {
   /** Feed one captured 20 ms frame. Frame-count based, so it is deterministic in tests. */
   push(frame: Buffer): void {
     let working = frame;
-    if (this.echoCancellation) {
-      if (!this.gotPlaybackThisTick) this.aec.decayReference();
-      this.gotPlaybackThisTick = false;
+    if (!this.gotPlaybackThisTick) {
+      // Decay far-end envelope over ~260 ms to cover speaker + room acoustic tail.
+      this.farEndLevel *= 0.86;
+      if (this.farEndLevel < 0.001) this.farEndLevel = 0;
+      if (this.echoCancellation && !this.hardwareAec) this.aec.decayReference();
+    }
+    this.gotPlaybackThisTick = false;
+    if (this.echoCancellation && !this.hardwareAec) {
       working = this.aec.processCapture(working);
     }
 
@@ -319,9 +331,16 @@ export class VoiceEngine {
     }
 
     // Active noise-gate threshold (always keyed on pre-AGC signal).
-    const gateThreshold = this.autoGate
+    let gateThreshold = this.autoGate
       ? Math.max(MIN_AUTO_GATE_THRESHOLD, Math.min(MAX_AUTO_GATE_THRESHOLD, Math.max(this.threshold * 0.5, this.noiseFloor * this.autoGateMargin)))
       : this.threshold;
+
+    // Far-End Echo Guard: while others are speaking through your speakers, require
+    // stronger local speech energy to initially open VAD so residual echo never triggers talk.
+    if (this.echoCancellation && this.farEndLevel > 0.012) {
+      const guardRatio = this.hardwareAec ? 0.22 : 0.65;
+      gateThreshold = Math.max(gateThreshold, Math.min(0.28, this.farEndLevel * guardRatio));
+    }
     this.effectiveThreshold = gateThreshold;
 
     // Evaluate noise/VAD gate with 4.4 dB hysteresis + hangover.

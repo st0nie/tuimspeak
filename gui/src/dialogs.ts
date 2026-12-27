@@ -799,8 +799,8 @@ function renderSettingsModal(
         <div class="settings-group">
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-name">Echo Cancellation</div>
-              <div class="setting-desc">Cancels speaker sound picked up by your microphone</div>
+              <div class="setting-name">Echo Cancellation ${state.audio.aec === "apple-vpio" ? `<span class="hint-text" style="color:var(--green);font-weight:600">· Apple Hardware Active</span>` : ""}</div>
+              <div class="setting-desc">Uses Apple CoreAudio VoiceProcessingIO to cancel speaker echo at the hardware level</div>
             </div>
             ${macSwitch("set-aec", c.echoCancellation)}
           </div>
@@ -1759,11 +1759,13 @@ function renderFilesModal(
       </div>
 
       ${
-        !loaded
-          ? `<div class="hint-text">Loading directory…</div>`
-          : entries.length === 0
-            ? `<div class="hint-text">Empty folder.</div>`
-            : `
+        sess.filesError
+          ? `<div style="padding:12px;border-radius:7px;background:var(--red-soft);color:var(--red);font-size:12.5px">${esc(sess.filesError)}</div>`
+          : !loaded
+            ? `<div class="hint-text">Loading directory…</div>`
+            : entries.length === 0
+              ? `<div class="hint-text">This folder is empty.</div>`
+              : `
           <table class="data-table">
             <thead><tr><th>Name</th><th>Size</th><th>Modified</th><th>Actions</th></tr></thead>
             <tbody>

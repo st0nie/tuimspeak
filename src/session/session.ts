@@ -331,11 +331,12 @@ export class Session {
   // ---- files (§9.6) ---------------------------------------------------------
 
   listFiles(channelId: number, path: string): void {
+    this.store.setState({ filesError: null, filesPending: { cid: channelId, path } });
     this.send(commands.fileList(channelId, path));
   }
 
   closeFiles(): void {
-    this.store.setState({ files: null });
+    this.store.setState({ files: null, filesError: null, filesPending: null });
   }
 
   makeDirectory(channelId: number, path: string): void {

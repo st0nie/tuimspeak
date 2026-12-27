@@ -76,6 +76,7 @@ export interface AudioStatus {
   output?: string;
   input?: string;
   host?: string;
+  aec?: string;
   inputs?: AudioDevice[];
   outputs?: AudioDevice[];
 }
@@ -287,6 +288,7 @@ export interface SessionViewState {
   offlineMessages: OfflineMessageEntry[] | null;
   offlineMessage: { messageId: number; clientUid: string; subject: string; message: string; timestamp: string } | null;
   files: { cid: number; path: string; entries: FileEntry[] } | null;
+  filesError: string | null;
   transfers: Transfer[];
 }
 

@@ -12,6 +12,8 @@
 mod frame;
 mod playback;
 mod resample;
+#[cfg(target_os = "macos")]
+mod vpio_mac;
 
 use std::io::{self, BufReader, BufWriter};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -35,14 +37,14 @@ use frame::{read_frame, write_frame, TYPE_EFFECT, TYPE_JSON, TYPE_PCM};
 use playback::{BufferPolicy, PlaybackState};
 use resample::StreamResampler;
 
-const RATE: u32 = 48_000;
-const FRAME_SAMPLES: usize = 960;
+pub(crate) const RATE: u32 = 48_000;
+pub(crate) const FRAME_SAMPLES: usize = 960;
 const PLAYBACK_FRAME_BYTES: usize = FRAME_SAMPLES * 2 * 2;
 /// Sustained digital silence this long right after capture starts usually
-/// means macOS denied microphone access to the terminal app.
-const SILENT_INPUT_HINT_AFTER: Duration = Duration::from_secs(3);
+/// means macOS denied microphone access to the app.
+pub(crate) const SILENT_INPUT_HINT_AFTER: Duration = Duration::from_secs(3);
 
-enum Out {
+pub(crate) enum Out {
     Pcm(Vec<u8>),
     Json(Value),
 }
@@ -60,15 +62,25 @@ enum Command {
     Capture {
         enabled: bool,
     },
+    SetProcessing {
+        #[serde(default = "default_true")]
+        aec: bool,
+        #[serde(default)]
+        agc: bool,
+    },
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Default)]
-struct Stats {
-    underruns: AtomicU64,
-    overflows: AtomicU64,
-    buffered_samples: AtomicUsize,
+pub(crate) struct Stats {
+    pub(crate) underruns: AtomicU64,
+    pub(crate) overflows: AtomicU64,
+    pub(crate) buffered_samples: AtomicUsize,
     /// Output samples per millisecond (device rate * channels / 1000), for bufferedMs.
-    samples_per_ms: AtomicUsize,
+    pub(crate) samples_per_ms: AtomicUsize,
 }
 
 struct Output {
@@ -97,8 +109,13 @@ struct App {
     tx: Sender<Out>,
     stats: Arc<Stats>,
     input_device: Option<String>,
+    output_device: Option<String>,
     output: Option<Output>,
     capture: Option<Capture>,
+    #[cfg(target_os = "macos")]
+    vpio: Option<vpio_mac::VpioDuplex>,
+    aec_enabled: bool,
+    hw_agc: bool,
 }
 
 fn main() {
@@ -128,8 +145,13 @@ fn main() {
         tx: tx.clone(),
         stats,
         input_device: None,
+        output_device: None,
         output: None,
         capture: None,
+        #[cfg(target_os = "macos")]
+        vpio: None,
+        aec_enabled: true,
+        hw_agc: false,
     };
 
     let mut stdin = BufReader::new(io::stdin().lock());
@@ -295,8 +317,9 @@ impl App {
             }
             Command::Open { input, output } => {
                 self.input_device = input;
-                let restart_capture = self.capture.is_some();
-                self.capture = None;
+                self.output_device = output.clone();
+                let restart_capture = self.is_capturing();
+                self.stop_capture_internal();
                 self.output = None;
                 let device = self.find_device(output.as_deref(), false)?;
                 self.output = Some(self.open_output(&device)?);
@@ -306,15 +329,69 @@ impl App {
             }
             Command::Capture { enabled } => {
                 if enabled {
-                    if self.capture.is_none() {
+                    if !self.is_capturing() {
                         self.start_capture()?;
                     }
-                } else if self.capture.take().is_some() {
+                } else if self.stop_capture_internal() {
                     self.send(json!({ "event": "captureStopped" }));
                 }
             }
+            Command::SetProcessing { aec, agc } => {
+                let aec_changed = self.aec_enabled != aec;
+                self.aec_enabled = aec;
+                self.hw_agc = agc;
+                #[cfg(target_os = "macos")]
+                if let Some(vpio) = self.vpio.as_ref() {
+                    vpio.set_processing(aec, agc);
+                } else if aec_changed && aec && self.is_capturing() {
+                    // Upgrade active cpal capture to Apple VoiceProcessingIO if AEC was just enabled
+                    self.stop_capture_internal();
+                    let _ = self.start_capture();
+                }
+                let _ = aec_changed;
+            }
         }
         Ok(())
+    }
+
+    fn is_capturing(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.vpio.is_some() {
+            return true;
+        }
+        self.capture.is_some()
+    }
+
+    /// Stops active capture; if VPIO was handling duplex I/O, restores cpal output-only stream.
+    fn stop_capture_internal(&mut self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.vpio.take().is_some() {
+            if let Ok(dev) = self.find_device(self.output_device.as_deref(), false) {
+                if let Ok(out) = self.open_output(&dev) {
+                    self.output = Some(out);
+                }
+            }
+            return true;
+        }
+        self.capture.take().is_some()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn should_use_vpio(&self) -> bool {
+        if !self.aec_enabled {
+            return false;
+        }
+        let is_default_or_builtin = |sel: Option<&str>, input: bool| -> bool {
+            match sel {
+                None | Some("") | Some("default") => true,
+                Some(id) => self
+                    .find_device(Some("default"), input)
+                    .map(|d| device_id(&d) == id)
+                    .unwrap_or(false),
+            }
+        };
+        is_default_or_builtin(self.input_device.as_deref(), true)
+            && is_default_or_builtin(self.output_device.as_deref(), false)
     }
 
     fn open_output(&self, device: &Device) -> anyhow::Result<Output> {
@@ -413,12 +490,19 @@ impl App {
 
     /// One playback frame from the connector: s16le stereo 48 kHz.
     fn play(&mut self, payload: &[u8]) {
-        let Some(output) = self.output.as_mut() else {
-            return;
-        };
         if payload.len() != PLAYBACK_FRAME_BYTES {
             return;
         }
+        #[cfg(target_os = "macos")]
+        if let Some(vpio) = self.vpio.as_mut() {
+            if !vpio.play_s16(payload) {
+                self.stats.overflows.fetch_add(1, Ordering::Relaxed);
+            }
+            return;
+        }
+        let Some(output) = self.output.as_mut() else {
+            return;
+        };
         let samples = to_device(&mut output.resampler, output.channels, payload);
         if output.producer.push_slice(&samples) < samples.len() {
             self.stats.overflows.fetch_add(1, Ordering::Relaxed);
@@ -427,18 +511,55 @@ impl App {
 
     /// A notification sound: s16le stereo 48 kHz, any whole number of frames.
     fn effect(&mut self, payload: &[u8]) {
-        let Some(output) = self.output.as_mut() else {
-            return;
-        };
         if !payload.len().is_multiple_of(4) {
             return;
         }
+        #[cfg(target_os = "macos")]
+        if let Some(vpio) = self.vpio.as_mut() {
+            vpio.effect_s16(payload);
+            return;
+        }
+        let Some(output) = self.output.as_mut() else {
+            return;
+        };
         let samples = to_device(&mut output.effects_resampler, output.channels, payload);
         // A sound that does not fit is cut short rather than delayed.
         output.effects.push_slice(&samples);
     }
 
     fn start_capture(&mut self) -> anyhow::Result<()> {
+        #[cfg(target_os = "macos")]
+        if self.should_use_vpio() {
+            // Release cpal output while VPIO owns synchronized duplex I/O for Apple hardware AEC.
+            let prev_out = self.output.take();
+            match vpio_mac::VpioDuplex::start(
+                self.tx.clone(),
+                self.stats.clone(),
+                self.aec_enabled,
+                self.hw_agc,
+            ) {
+                Ok(vpio) => {
+                    self.vpio = Some(vpio);
+                    let in_name = self
+                        .find_device(self.input_device.as_deref(), true)
+                        .map(|d| device_name(&d))
+                        .unwrap_or_else(|_| "System Default (Apple AEC)".into());
+                    self.send(json!({
+                        "event": "captureStarted",
+                        "name": in_name,
+                        "sampleRate": RATE,
+                        "channels": 1,
+                        "aec": "apple-vpio",
+                    }));
+                    return Ok(());
+                }
+                Err(e) => {
+                    eprintln!("tuim-audio: VoiceProcessingIO unavailable, falling back to cpal: {e:#}");
+                    self.output = prev_out;
+                }
+            }
+        }
+
         let device = self.find_device(self.input_device.as_deref(), true)?;
         let supported = pick_config(
             device.supported_input_configs(),

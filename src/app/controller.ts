@@ -70,6 +70,7 @@ export interface AudioStatus {
   output?: string;
   input?: string;
   host?: string;
+  aec?: string;
   inputs?: AudioDevice[];
   outputs?: AudioDevice[];
 }
@@ -266,9 +267,12 @@ export class Controller {
           this.syncCapture();
           break;
         case "captureStarted":
-          this.store.setState((s) => ({ audio: { ...s.audio, input: event.name } }));
+          this.voice.hardwareAec = event.aec === "apple-vpio";
+          this.store.setState((s) => ({ audio: { ...s.audio, input: event.name, aec: event.aec } }));
           break;
         case "captureStopped":
+          this.voice.hardwareAec = false;
+          this.store.setState((s) => ({ audio: { ...s.audio, aec: undefined } }));
           break;
         case "silentInput":
           this.notify("The microphone delivers only silence. Allow TuimSpeak under macOS System Settings > Privacy & Security > Microphone.", "error");
@@ -287,6 +291,7 @@ export class Controller {
       this.store.setState((s) => ({ audio: { ...s.audio, state: "error", message: s.audio.message || "Audio helper exited" } }));
     });
     audio.start();
+    audio.setProcessing(this.state.config.echoCancellation, false);
     audio.open(this.state.config.inputDevice, this.state.config.outputDevice);
     audio.listDevices();
   }
@@ -918,6 +923,9 @@ export class Controller {
     this.voice.echoReduction = config.echoReduction;
     this.voice.echoReductionDb = config.echoReductionDb;
     this.voice.noiseSuppression = config.noiseSuppression;
+    if (patch.echoCancellation !== undefined) {
+      this.audio?.setProcessing(config.echoCancellation, false);
+    }
     this.store.setState({ config });
     if (this.options.persist !== false) {
       try {

@@ -13,7 +13,7 @@ export interface AudioDevice {
 export type AudioEvent =
   | { event: "devices"; host: string; inputs: AudioDevice[]; outputs: AudioDevice[] }
   | { event: "outputOpened"; name: string; sampleRate: number; channels: number }
-  | { event: "captureStarted"; name: string; sampleRate: number; channels: number }
+  | { event: "captureStarted"; name: string; sampleRate: number; channels: number; aec?: string }
   | { event: "captureStopped" }
   | { event: "silentInput" }
   | { event: "stats"; underruns: number; overflows: number; bufferedMs: number }
@@ -92,6 +92,10 @@ export class AudioProcess extends EventEmitter<AudioProcessEvents> {
 
   setCapture(enabled: boolean): void {
     this.command({ cmd: "capture", enabled });
+  }
+
+  setProcessing(aec: boolean, agc = false): void {
+    this.command({ cmd: "setProcessing", aec, agc });
   }
 
   /** One playback chunk from the connector: s16le stereo 48 kHz, 960 frames. */

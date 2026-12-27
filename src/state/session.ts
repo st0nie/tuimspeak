@@ -103,6 +103,8 @@ export interface SessionState {
   offlineMessage: { messageId: number; clientUid: string; subject: string; message: string; timestamp: string } | null;
   /** The directory shown in the file browser (§9.6). */
   files: { cid: number; path: string; entries: FileEntry[] } | null;
+  filesError: string | null;
+  filesPending: { cid: number; path: string } | null;
   transfers: Transfer[];
 }
 
@@ -147,6 +149,8 @@ export function createSessionStore(id: string, label: string, address: string): 
     offlineMessages: null,
     offlineMessage: null,
     files: null,
+    filesError: null,
+    filesPending: null,
     transfers: [],
   }));
 }
@@ -276,8 +280,14 @@ export function reduce(state: SessionState, event: ConnectorEvent, now = Date.no
         ...appendLine(state, "server", line("poke", event.message ? `poked you: ${event.message}` : "poked you", { from: event.from }, now)),
         poke: { from: event.from, message: event.message, time: now },
       };
-    case "serverLog":
-      return appendLine(state, "server", line("system", serverLogText(event), {}, now));
+    case "serverLog": {
+      const extra: Partial<SessionState> = {};
+      if (event.kind === "permissionError" && state.filesPending && /file/i.test(event.action)) {
+        extra.filesError = `Insufficient permissions: ${event.action}`;
+        extra.filesPending = null;
+      }
+      return { ...extra, ...appendLine(state, "server", line("system", serverLogText(event), {}, now)) };
+    }
     case "channelPasswordRequired":
       return { passwordChannel: event.channelId };
     case "reconnecting":
@@ -300,8 +310,19 @@ export function reduce(state: SessionState, event: ConnectorEvent, now = Date.no
         whisperers: [],
         ...appendLine(state, "server", line("error", `Disconnected: ${event.reason}`, {}, now)),
       };
-    case "error":
-      return appendLine(state, "server", line("error", event.message, {}, now));
+    case "error": {
+      const extra: Partial<SessionState> = {};
+      if (state.filesPending) {
+        if (/empty|not found|no such/i.test(event.message)) {
+          extra.files = { cid: state.filesPending.cid, path: state.filesPending.path, entries: [] };
+          extra.filesError = null;
+        } else if (/file|ft|permission|transfer|invalid parameter/i.test(event.message)) {
+          extra.filesError = event.message;
+        }
+        extra.filesPending = null;
+      }
+      return { ...extra, ...appendLine(state, "server", line("error", event.message, {}, now)) };
+    }
     case "transferError":
       return {
         transfers: state.transfers.map((t) =>
@@ -335,7 +356,7 @@ export function reduce(state: SessionState, event: ConnectorEvent, now = Date.no
       };
     }
     case "fileList":
-      return { files: { cid: event.cid, path: event.path, entries: event.entries } };
+      return { files: { cid: event.cid, path: event.path, entries: event.entries }, filesError: null, filesPending: null };
     case "fileDownloadChunk": {
       const bytes = Math.floor((event.data.length * 3) / 4) - (event.data.endsWith("==") ? 2 : event.data.endsWith("=") ? 1 : 0);
       return {

@@ -687,10 +687,10 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
       const vol = s.config.volumes[c.uid] ?? 1;
 
       infoEl.innerHTML = `
-        <div class="info-top">
+        <div class="info-header">
           <div>
-            <div class="info-title">${esc(c.name)}${c.country ? ` <span class="hint-text">(${esc(c.country)})</span>` : ""}${isOwn ? ` <span class="hint-text">· You</span>` : ""}</div>
-            <div class="info-subtitle">Channel: ${esc(ch)}${c.away ? ` · Away${c.awayMessage ? `: ${esc(c.awayMessage)}` : ""}` : ""}</div>
+            <div class="info-title">${esc(c.name)}${isOwn ? ` <span class="hint-text">· You</span>` : ""}</div>
+            <div class="info-subtitle">In channel ${esc(ch)}</div>
           </div>
           <div class="info-actions">
             ${
@@ -713,13 +713,19 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
               </div>`
             : ""
         }
-        <div class="info-kv">
-          ${ci?.pingMs != null ? `<div class="kv-pair"><span class="kv-k">Ping</span><span class="kv-v">${Math.round(ci.pingMs)} ms</span></div>` : ""}
-          ${ci ? `<div class="kv-pair"><span class="kv-k">Packet Loss</span><span class="kv-v">${ci.packetLossPercent.toFixed(1)}%</span></div>` : ""}
-          ${ci?.connectedSecs != null ? `<div class="kv-pair"><span class="kv-k">Connected</span><span class="kv-v">${esc(formatDuration(ci.connectedSecs))}</span></div>` : ""}
-          ${ci?.ip ? `<div class="kv-pair"><span class="kv-k">Address</span><span class="kv-v">${esc(ci.ip)}</span></div>` : ""}
-          ${c.uid ? `<div class="kv-pair"><span class="kv-k">UID</span><span class="kv-v" style="font-family:ui-monospace,Menlo,monospace;font-size:11px">${esc(c.uid)}</span></div>` : ""}
-        </div>
+        <table class="ts-prop-table">
+          <tbody>
+            <tr><th>Nickname</th><td>${esc(c.name)}</td></tr>
+            <tr><th>Channel</th><td>${esc(ch)}</td></tr>
+            ${c.country ? `<tr><th>Country</th><td>${esc(c.country)}</td></tr>` : ""}
+            ${c.away ? `<tr><th>Away</th><td>${esc(c.awayMessage || "Yes")}</td></tr>` : ""}
+            ${ci?.pingMs != null ? `<tr><th>Ping</th><td>${Math.round(ci.pingMs)} ms</td></tr>` : ""}
+            ${ci ? `<tr><th>Packet Loss</th><td>${ci.packetLossPercent.toFixed(1)}%</td></tr>` : ""}
+            ${ci?.connectedSecs != null ? `<tr><th>Online Time</th><td>${esc(formatDuration(ci.connectedSecs))}</td></tr>` : ""}
+            ${ci?.ip ? `<tr><th>IP Address</th><td>${esc(ci.ip)}</td></tr>` : ""}
+            ${c.uid ? `<tr><th>Unique ID</th><td style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px">${esc(c.uid)}</td></tr>` : ""}
+          </tbody>
+        </table>
       `;
 
       infoEl.querySelector("#info-nick")?.addEventListener("click", () =>
@@ -746,6 +752,7 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
         }),
       );
       infoEl.querySelector("#info-more")?.addEventListener("click", (e) => {
+        e.stopPropagation();
         const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
         openClientContextMenu(r.left, r.bottom + 4, sess, c);
       });
@@ -766,11 +773,12 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
     const ch = sess.snapshot.channels.find((x) => x.id === sel.id);
     if (ch) {
       const ownCh = sess.snapshot.clients.find((c) => c.id === sess.snapshot?.ownClientId)?.channel;
+      const inCh = sess.snapshot.clients.filter((c) => c.channel === ch.id && (!c.isQuery || s.config.showQueryClients)).length;
       infoEl.innerHTML = `
-        <div class="info-top">
+        <div class="info-header">
           <div>
             <div class="info-title">${esc(ch.name)}</div>
-            <div class="info-subtitle">${ch.topic ? esc(ch.topic) : `Audio codec: ${esc(ch.codec || "Opus Voice")}`}</div>
+            <div class="info-subtitle">Channel</div>
           </div>
           <div class="info-actions">
             ${ch.id !== ownCh ? `<button class="btn small primary" id="info-join">Switch to Channel</button>` : ""}
@@ -778,11 +786,15 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
             <button class="btn small" id="info-ch-whisper">${sess.whisperTargets.channels.includes(ch.id) ? "Unwhisper" : "Whisper"}</button>
           </div>
         </div>
-        <div class="info-kv">
-          <div class="kv-pair"><span class="kv-k">Codec</span><span class="kv-v">${esc(ch.codec || "Opus Voice")}</span></div>
-          <div class="kv-pair"><span class="kv-k">Password</span><span class="kv-v">${ch.hasPassword ? "Protected" : "None"}</span></div>
-          <div class="kv-pair"><span class="kv-k">Limit</span><span class="kv-v">${ch.maxClients ? `${ch.maxClients} clients` : "Unlimited"}</span></div>
-        </div>
+        <table class="ts-prop-table">
+          <tbody>
+            <tr><th>Channel Name</th><td>${esc(ch.name)}</td></tr>
+            <tr><th>Topic</th><td>${ch.topic ? esc(ch.topic) : `<span class="hint-text">None</span>`}</td></tr>
+            <tr><th>Audio Codec</th><td>${esc(ch.codec || "Opus Voice")}</td></tr>
+            <tr><th>Password</th><td>${ch.hasPassword ? "Protected" : "None"}</td></tr>
+            <tr><th>Current Clients</th><td>${inCh}${ch.maxClients ? ` / ${ch.maxClients}` : " (Unlimited)"}</td></tr>
+          </tbody>
+        </table>
       `;
       infoEl.querySelector("#info-join")?.addEventListener("click", () => joinOrAskPassword(sess, ch));
       infoEl.querySelector("#info-files")?.addEventListener("click", () => {
@@ -798,13 +810,13 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
 
   const si = sess.serverInfo;
   infoEl.innerHTML = `
-    <div class="info-top">
+    <div class="info-header">
       <div>
         <div class="info-title">
           <span class="status-dot ${sess.status}"></span>
           <span>${esc(sess.server?.serverName || sess.label)}</span>
         </div>
-        <div class="info-subtitle">${esc(sess.address)}${sess.server?.serverVersion ? ` · ${esc(sess.server.serverVersion)}` : ""}</div>
+        <div class="info-subtitle">${esc(sess.address)}</div>
       </div>
       <div class="info-actions">
         ${sess.status === "disconnected" ? `<button class="btn small primary" id="info-reconnect">Reconnect</button>` : ""}
@@ -812,17 +824,23 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
         <button class="btn small" id="info-srv-menu">Server…</button>
       </div>
     </div>
-    <div class="info-kv">
-      ${sess.snapshot ? `<div class="kv-pair"><span class="kv-k">Clients Online</span><span class="kv-v">${sess.snapshot.serverClientsOnline} / ${sess.snapshot.serverMaxClients || "?"}</span></div>` : ""}
-      ${sess.snapshot ? `<div class="kv-pair"><span class="kv-k">Channels</span><span class="kv-v">${sess.snapshot.serverChannelsOnline}</span></div>` : ""}
-      ${si ? `<div class="kv-pair"><span class="kv-k">Ping</span><span class="kv-v">${Math.round(si.pingMs)} ms</span></div>` : ""}
-      ${si ? `<div class="kv-pair"><span class="kv-k">Packet Loss</span><span class="kv-v">${si.packetLossPercent.toFixed(1)}%</span></div>` : ""}
-      ${si ? `<div class="kv-pair"><span class="kv-k">Bandwidth</span><span class="kv-v">↑ ${esc(formatBytes(si.bandwidthSentLastSecond))}/s · ↓ ${esc(formatBytes(si.bandwidthReceivedLastSecond))}/s</span></div>` : ""}
-    </div>
+    <table class="ts-prop-table">
+      <tbody>
+        <tr><th>Server Name</th><td>${esc(sess.server?.serverName || sess.label)}</td></tr>
+        <tr><th>Address</th><td>${esc(sess.address)}</td></tr>
+        ${sess.server?.serverVersion ? `<tr><th>Version</th><td>${esc(sess.server.serverVersion)}</td></tr>` : ""}
+        ${sess.snapshot ? `<tr><th>Online Clients</th><td>${sess.snapshot.serverClientsOnline} / ${sess.snapshot.serverMaxClients || "?"}</td></tr>` : ""}
+        ${sess.snapshot ? `<tr><th>Channels</th><td>${sess.snapshot.serverChannelsOnline}</td></tr>` : ""}
+        ${si ? `<tr><th>Ping / Loss</th><td>${Math.round(si.pingMs)} ms · ${si.packetLossPercent.toFixed(1)}% loss</td></tr>` : ""}
+        ${si ? `<tr><th>Bandwidth</th><td>↑ ${esc(formatBytes(si.bandwidthSentLastSecond))}/s · ↓ ${esc(formatBytes(si.bandwidthReceivedLastSecond))}/s</td></tr>` : ""}
+      </tbody>
+    </table>
+    ${sess.server?.welcomeMessage ? `<div class="welcome-note">${esc(sess.server.welcomeMessage)}</div>` : ""}
   `;
   infoEl.querySelector("#info-reconnect")?.addEventListener("click", () => send("reconnect", { sessionId: sess.id }));
   infoEl.querySelector("#info-bookmark")?.addEventListener("click", () => send("bookmarkSession", { sessionId: sess.id }));
   infoEl.querySelector("#info-srv-menu")?.addEventListener("click", (e) => {
+    e.stopPropagation();
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     openServerContextMenu(r.left, r.bottom + 4, sess);
   });
@@ -954,17 +972,16 @@ function renderAll(): void {
   renderToast(state);
 
   const sess = activeSession();
-  renderTree(state, sess);
-
   const emptyEl = $("empty-view");
-  const detailEl = $("detail-pane");
+  const workspaceEl = $("ts-workspace");
   if (!sess) {
     emptyEl.classList.remove("hidden");
-    detailEl.classList.add("hidden");
+    workspaceEl.classList.add("hidden");
     renderEmptyView(state);
   } else {
     emptyEl.classList.add("hidden");
-    detailEl.classList.remove("hidden");
+    workspaceEl.classList.remove("hidden");
+    renderTree(state, sess);
     renderInfoPanel(state, sess);
     renderBanners(sess);
     renderChat(sess);
@@ -995,13 +1012,15 @@ function renderAll(): void {
 
 function initSplitters(): void {
   const vSplit = $("v-splitter");
-  const sidebar = $("sidebar");
+  const treePane = $("tree-pane");
+  const topSplit = $("ts-top-split");
   vSplit.addEventListener("mousedown", (e) => {
     e.preventDefault();
     vSplit.classList.add("dragging");
     const onMove = (ev: MouseEvent) => {
-      const w = Math.max(200, Math.min(480, ev.clientX));
-      sidebar.style.width = `${w}px`;
+      const totalW = topSplit.getBoundingClientRect().width;
+      const w = Math.max(220, Math.min(totalW - 240, ev.clientX));
+      treePane.style.width = `${w}px`;
     };
     const onUp = () => {
       vSplit.classList.remove("dragging");
@@ -1013,17 +1032,17 @@ function initSplitters(): void {
   });
 
   const hSplit = $("h-splitter");
-  const inspector = $("info-panel");
-  const detailPane = $("detail-pane");
+  const chatPane = $("chat-pane");
+  const workspace = $("ts-workspace");
   hSplit.addEventListener("mousedown", (e) => {
     e.preventDefault();
     hSplit.classList.add("dragging");
     const startY = e.clientY;
-    const startH = inspector.getBoundingClientRect().height;
-    const maxH = detailPane.getBoundingClientRect().height * 0.6;
+    const startH = chatPane.getBoundingClientRect().height;
+    const maxH = workspace.getBoundingClientRect().height * 0.65;
     const onMove = (ev: MouseEvent) => {
-      const h = Math.max(92, Math.min(maxH, startH + (ev.clientY - startY)));
-      inspector.style.height = `${h}px`;
+      const h = Math.max(120, Math.min(maxH, startH - (ev.clientY - startY)));
+      chatPane.style.height = `${h}px`;
     };
     const onUp = () => {
       hSplit.classList.remove("dragging");
@@ -1041,17 +1060,17 @@ function init(): void {
   initSplitters();
 
   $("btn-connect").addEventListener("click", () => openModal({ kind: "connect" }));
-  $("sb-connect").addEventListener("click", () => openModal({ kind: "connect" }));
+  $("btn-tab-add").addEventListener("click", () => openModal({ kind: "connect" }));
 
   const bmBtn = $("btn-bookmarks");
-  bmBtn.addEventListener("click", () => openModal({ kind: "bookmarks" }));
+  bmBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const r = bmBtn.getBoundingClientRect();
+    openBookmarksQuickMenu(r.left, r.bottom + 4);
+  });
   bmBtn.addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    openBookmarksQuickMenu(e.clientX, e.clientY);
-  });
-  $("sb-bookmarks").addEventListener("click", (e) => {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    openBookmarksQuickMenu(r.left, r.bottom + 4);
+    openModal({ kind: "bookmarks" });
   });
 
   $("btn-identities").addEventListener("click", () => {
