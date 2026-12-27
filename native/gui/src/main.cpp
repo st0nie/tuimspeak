@@ -141,6 +141,10 @@ class TuimSpeakApp : public WindowListener {
                 window_->Hide();
               }
             },
+            .onWindowMouseDown = [this](double x, double y) {
+              std::string pos = "mousedown:" + std::to_string(static_cast<int>(x)) + "," + std::to_string(static_cast<int>(y));
+              app_->PostTask([this, pos = std::move(pos)]() { api_.Emit("shortcut", pos); });
+            },
             .onQuit = [this]() {
               app_->PostTask([this]() { QuitCleanly(); });
             },

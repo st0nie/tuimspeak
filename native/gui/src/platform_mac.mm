@@ -24,6 +24,7 @@
 @property(nonatomic, strong) NSMenu* bookmarksMenu;
 @property(nonatomic, strong) NSMenuItem* menuBookmarkCurrentItem;
 @property(nonatomic, assign) BOOL userHidWindow;
+@property(nonatomic, strong) id mouseMonitor;
 - (void)showMainWindow:(id)sender;
 @end
 
@@ -527,6 +528,21 @@ void SetupMacAppIntegration(void* nsWindowHandle, MacAppCallbacks callbacks) {
                                                        forEventClass:kCoreEventClass
                                                           andEventID:kAEReopenApplication];
     });
+
+    // 4. Local mouse monitor catches clicks on native titlebar / app-region:drag areas so HTML popups always dismiss
+    if (!g_macController.mouseMonitor) {
+      g_macController.mouseMonitor = [NSEvent
+          addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+                                       handler:^NSEvent*(NSEvent* event) {
+                                         NSWindow* mainWin = g_macController.mainWindow;
+                                         if (mainWin && event.window == mainWin && g_callbacks.onWindowMouseDown) {
+                                           NSPoint loc = [event locationInWindow];
+                                           CGFloat h = [[mainWin contentView] bounds].size.height;
+                                           g_callbacks.onWindowMouseDown(loc.x, h - loc.y);
+                                         }
+                                         return event;
+                                       }];
+    }
   }
 }
 
@@ -629,6 +645,10 @@ void MinimizeMainWindow(void* nsWindowHandle) {
 void TeardownMacAppIntegration() {
   @autoreleasepool {
     if (!g_macController) return;
+    if (g_macController.mouseMonitor) {
+      [NSEvent removeMonitor:g_macController.mouseMonitor];
+      g_macController.mouseMonitor = nil;
+    }
     [[NSNotificationCenter defaultCenter] removeObserver:g_macController];
     [[NSAppleEventManager sharedAppleEventManager] removeEventHandlerForEventClass:kCoreEventClass
                                                                         andEventID:kAEReopenApplication];

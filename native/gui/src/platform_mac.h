@@ -12,6 +12,7 @@ struct MacAppCallbacks {
   std::function<void()> onBookmarkCurrent;
   std::function<void()> onShowWindow;
   std::function<void()> onHideWindow;
+  std::function<void(double, double)> onWindowMouseDown;
   std::function<void()> onQuit;
 };
 

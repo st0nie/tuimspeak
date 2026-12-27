@@ -1536,6 +1536,19 @@ function init(): void {
   });
 
   window.tsNative?.on("shortcut", (action: string) => {
+    if (action.startsWith("mousedown:")) {
+      const [xs, ys] = action.slice("mousedown:".length).split(",");
+      const x = Number(xs);
+      const y = Number(ys);
+      const menu = $("context-menu");
+      if (!menu.classList.contains("hidden")) {
+        const r = menu.getBoundingClientRect();
+        if (x < r.left || x > r.right || y < r.top || y > r.bottom) {
+          closeContextMenu();
+        }
+      }
+      return;
+    }
     if (action === "settings") openModal({ kind: "settings", tab: "capture" });
     else if (action === "connect") openModal({ kind: "connect" });
     else if (action === "bookmarks") openModal({ kind: "bookmarks" });
