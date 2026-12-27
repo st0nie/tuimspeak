@@ -481,12 +481,8 @@ function renderToolbarAndTabs(s: AppViewState): void {
     mode === "ptt"
       ? `PTT (${s.config.pttKey.toUpperCase()})`
       : mode === "toggle"
-        ? s.toggled
-          ? "TX On"
-          : "Talk"
-        : s.talking
-          ? "Talking"
-          : "Talk";
+        ? "Toggle"
+        : "Talk";
 
   const wCount = sess ? sess.whisperTargets.channels.length + sess.whisperTargets.clients.length : 0;
   const wBtn = $("btn-whisper");
