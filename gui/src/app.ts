@@ -98,9 +98,20 @@ function modalViewId(modal: ModalSpec): string {
 
 function modalStateKey(modal: ModalSpec, s: AppViewState): string | null {
   if (modal.kind === "settings") {
+    // Continuous slider values update their own DOM in-place; omit them from the
+    // structural key so adjusting sliders (by mouse or keyboard) never tears down
+    // the Preferences DOM or steals focus.
+    const {
+      vadThreshold: _vt,
+      vadHangoverMs: _vh,
+      inputGain: _ig,
+      echoReductionDb: _er,
+      soundVolume: _sv,
+      ...structuralConfig
+    } = s.config;
     return JSON.stringify({
       tab: modal.tab ?? "capture",
-      config: s.config,
+      config: structuralConfig,
       micTesting: s.micTesting,
       audio: s.audio,
       identities: s.identities,
@@ -156,6 +167,10 @@ function renderCurrentModal(force = true): void {
   const savedDetailScroll = preserveScroll ? (win.querySelector<HTMLElement>(".md-detail-col")?.scrollTop ?? 0) : 0;
   const savedListScroll = preserveScroll ? (win.querySelector<HTMLElement>(".md-list")?.scrollTop ?? 0) : 0;
   const savedBodyScroll = preserveScroll ? (win.querySelector<HTMLElement>(".modal-body")?.scrollTop ?? 0) : 0;
+  const focusedId =
+    preserveScroll && document.activeElement instanceof HTMLElement && win.contains(document.activeElement)
+      ? document.activeElement.id
+      : "";
 
   backdrop.classList.remove("hidden");
   renderModal(win, currentModal, state, dialogCallbacks);
@@ -169,6 +184,9 @@ function renderCurrentModal(force = true): void {
     if (list) list.scrollTop = savedListScroll;
     const body = win.querySelector<HTMLElement>(".modal-body");
     if (body) body.scrollTop = savedBodyScroll;
+    if (focusedId) {
+      win.querySelector<HTMLElement>(`#${CSS.escape(focusedId)}`)?.focus();
+    }
   }
 }
 
