@@ -391,6 +391,31 @@ function openClientContextMenu(x: number, y: number, sess: SessionViewState, cli
   ]);
 }
 
+function openTalkModeContextMenu(x: number, y: number): void {
+  if (!state) return;
+  const mode = state.config.talkMode;
+  const pttKey = state.config.pttKey.toUpperCase();
+  showContextMenu(x, y, "Transmission Mode", [
+    {
+      label: `${mode === "vad" ? "✓ " : "   "}Voice Activation`,
+      action: () => send("setConfig", { patch: { talkMode: "vad" } }),
+    },
+    {
+      label: `${mode === "ptt" ? "✓ " : "   "}Push-To-Talk (${pttKey})`,
+      action: () => send("setConfig", { patch: { talkMode: "ptt" } }),
+    },
+    {
+      label: `${mode === "toggle" ? "✓ " : "   "}Toggle to Talk`,
+      action: () => send("setConfig", { patch: { talkMode: "toggle" } }),
+    },
+    { sep: true },
+    {
+      label: "Capture Preferences…",
+      action: () => openModal({ kind: "settings", tab: "capture" }),
+    },
+  ]);
+}
+
 function openWhisperContextMenu(x: number, y: number, sess: SessionViewState): void {
   const items: ContextMenuItem[] = [];
   for (const cid of sess.whisperTargets.channels) {
@@ -416,13 +441,10 @@ function openWhisperContextMenu(x: number, y: number, sess: SessionViewState): v
 // ---- Fast 15Hz Voice Meter Updater (zero full DOM re-render) ----
 
 function updateVoiceMeters(voice: VoiceTelemetry): void {
-  const gateDot = $("dock-gate-dot");
   const dbEl = $("dock-db");
   const fill = $("dock-fill");
   const threshold = $("dock-threshold");
 
-  const open = voice.gateOpen || voice.talking;
-  gateDot.classList.toggle("open", open);
   dbEl.textContent = `${rmsToDb(voice.level).toFixed(0)} dB`;
   fill.style.width = `${rmsToMeterPct(voice.level).toFixed(1)}%`;
   threshold.style.left = `${rmsToMeterPct(voice.effectiveThreshold).toFixed(1)}%`;
@@ -484,10 +506,16 @@ function renderToolbarAndTabs(s: AppViewState): void {
         if (!ss) return "";
         const active = id === s.activeId;
         const unread = ss.tabs.reduce((sum, t) => sum + t.unread, 0);
+        const statusNote =
+          ss.status === "disconnected"
+            ? `<span class="tab-state-tag error">Offline</span>`
+            : ss.status === "connecting" || ss.status === "reconnecting"
+              ? `<span class="tab-state-tag">…</span>`
+              : "";
         return `
           <div class="server-tab ${active ? "active" : ""}" data-sid="${esc(id)}">
-            <span class="status-dot ${ss.status}"></span>
             <span class="tab-label">${esc(ss.label)}</span>
+            ${statusNote}
             ${unread > 0 ? `<span class="unread-badge">${unread}</span>` : ""}
             <span class="tab-close" data-close-sid="${esc(id)}" title="Disconnect">×</span>
           </div>`;
@@ -517,11 +545,11 @@ function renderToolbarAndTabs(s: AppViewState): void {
   // Minimal macOS Status Footer
   const footerLeft = $("footer-status");
   if (!sess) {
-    footerLeft.innerHTML = `<span class="status-dot disconnected"></span><span>${s.demo ? "Demo Mode" : "Not Connected"}</span>`;
+    footerLeft.textContent = s.demo ? "Demo Mode" : "Not Connected";
   } else if (sess.serverInfo) {
-    footerLeft.innerHTML = `<span class="status-dot ${sess.status}"></span><span>${esc(sess.server?.serverName || sess.label)} · ${Math.round(sess.serverInfo.pingMs)} ms · ${sess.serverInfo.packetLossPercent.toFixed(1)}% loss</span>`;
+    footerLeft.textContent = `${sess.server?.serverName || sess.label} · ${Math.round(sess.serverInfo.pingMs)} ms · ${sess.serverInfo.packetLossPercent.toFixed(1)}% loss`;
   } else {
-    footerLeft.innerHTML = `<span class="status-dot ${sess.status}"></span><span>${esc(sess.statusText)}</span>`;
+    footerLeft.textContent = sess.statusText;
   }
 
   const devEl = $("dock-device");
@@ -924,7 +952,6 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
     <div class="info-header">
       <div>
         <div class="info-title">
-          <span class="status-dot ${sess.status}"></span>
           <span>${esc(sess.server?.serverName || sess.label)}</span>
         </div>
         <div class="info-subtitle">${esc(sess.address)}</div>
@@ -1257,6 +1284,11 @@ function init(): void {
       talkPressed = true;
       send("setHold", { source: "mouse", held: true });
     }
+  });
+  talkBtn.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openTalkModeContextMenu(e.clientX, e.clientY);
   });
 
   let whisperPressed = false;
