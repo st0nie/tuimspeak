@@ -3,7 +3,7 @@
  * Builds the native macOS Ultralight host (TuimSpeak.app) with CMake.
  * Requires the Ultralight SDK in native/ultralight-sdk/ (or ULTRALIGHT_SDK_DIR).
  */
-import { existsSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -35,5 +35,10 @@ run("cmake", [
   "-DCMAKE_BUILD_TYPE=Release",
 ]);
 run("cmake", ["--build", guiBuild, "-j8"]);
+
+// Always sync latest frontend assets into the bundle (CMake POST_BUILD only fires when C++ relinks).
+const bundleAssets = join(guiBuild, "TuimSpeak.app", "Contents", "Resources", "assets");
+mkdirSync(bundleAssets, { recursive: true });
+cpSync(join(root, "gui", "dist"), bundleAssets, { recursive: true });
 
 console.log(`Built Ultralight app bundle -> ${join(guiBuild, "TuimSpeak.app")}`);
