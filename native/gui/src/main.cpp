@@ -96,7 +96,7 @@ class TuimSpeakApp : public WindowListener {
     window_->SetTitle("TuimSpeak");
     window_->MoveToCenter();
     window_->set_listener(this);
-    window_->SetBackdrop(BackdropMaterial::Window, {.variant = BackdropVariant::Frosted});
+    window_->SetBackdrop(BackdropMaterial::Window);
 
     ViewConfig viewConfig = window_->default_view_config();
     viewConfig.is_transparent = true;
@@ -256,7 +256,7 @@ class TuimSpeakApp : public WindowListener {
     BackdropTheme backdropTheme = name == "light" ? BackdropTheme::Light
                                 : name == "dark"  ? BackdropTheme::Dark
                                                   : BackdropTheme::Auto;
-    window_->SetBackdrop(BackdropMaterial::Window, {.variant = BackdropVariant::Frosted, .theme = backdropTheme});
+    window_->SetBackdrop(BackdropMaterial::Window, {.theme = backdropTheme});
     panel_->view()->set_preferred_color_scheme(scheme);
     if (dom_ready_) {
       root_elem_.dataset["theme"] = name.c_str();

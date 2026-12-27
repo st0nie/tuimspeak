@@ -1,12 +1,12 @@
 /* TuimSpeak — Classic TeamSpeak 3 3-Pane Layout × Authentic macOS Sonoma/Sequoia Aesthetic */
 
 :root {
-  --sidebar-bg: rgba(244, 245, 248, 0.76);
+  --sidebar-bg: #f3f4f6;
   --content-bg: #ffffff;
   --content-secondary: #f6f7f9;
-  --toolbar-bg: rgba(247, 248, 250, 0.72);
-  --tabbar-bg: rgba(239, 241, 245, 0.84);
-  --footer-bg: rgba(246, 247, 249, 0.86);
+  --toolbar-bg: rgba(246, 247, 249, 0.80);
+  --tabbar-bg: #eceef2;
+  --footer-bg: #f5f6f8;
   --modal-bg: #f6f7f9;
   --card-bg: #ffffff;
   --input-bg: #ffffff;
@@ -41,12 +41,12 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --sidebar-bg: rgba(26, 28, 34, 0.74);
-    --content-bg: #1e2026;
-    --content-secondary: #252830;
-    --toolbar-bg: rgba(32, 35, 42, 0.72);
-    --tabbar-bg: rgba(24, 26, 32, 0.84);
-    --footer-bg: rgba(30, 33, 40, 0.88);
+    --sidebar-bg: #23262e;
+    --content-bg: #1c1e24;
+    --content-secondary: #22252d;
+    --toolbar-bg: rgba(34, 37, 44, 0.82);
+    --tabbar-bg: #181a20;
+    --footer-bg: #22252d;
     --modal-bg: #242730;
     --card-bg: #2b2f3a;
     --input-bg: #1a1c22;
@@ -81,12 +81,12 @@
 }
 
 :root[data-theme="dark"] {
-  --sidebar-bg: rgba(26, 28, 34, 0.74);
-  --content-bg: #1e2026;
-  --content-secondary: #252830;
-  --toolbar-bg: rgba(32, 35, 42, 0.72);
-  --tabbar-bg: rgba(24, 26, 32, 0.84);
-  --footer-bg: rgba(30, 33, 40, 0.88);
+  --sidebar-bg: #23262e;
+  --content-bg: #1c1e24;
+  --content-secondary: #22252d;
+  --toolbar-bg: rgba(34, 37, 44, 0.82);
+  --tabbar-bg: #181a20;
+  --footer-bg: #22252d;
   --modal-bg: #242730;
   --card-bg: #2b2f3a;
   --input-bg: #1a1c22;
