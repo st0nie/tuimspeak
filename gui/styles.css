@@ -1,12 +1,12 @@
 /* TuimSpeak — Classic TeamSpeak 3 3-Pane Layout × Authentic macOS Sonoma/Sequoia Aesthetic */
 
 :root {
-  --sidebar-bg: rgba(255, 255, 255, 0.22);
-  --content-bg: rgba(255, 255, 255, 0.94);
-  --content-secondary: rgba(246, 247, 249, 0.90);
-  --toolbar-bg: rgba(255, 255, 255, 0.28);
-  --tabbar-bg: rgba(240, 242, 246, 0.48);
-  --footer-bg: rgba(248, 249, 251, 0.56);
+  --sidebar-bg: rgba(244, 245, 248, 0.76);
+  --content-bg: #ffffff;
+  --content-secondary: #f6f7f9;
+  --toolbar-bg: rgba(247, 248, 250, 0.72);
+  --tabbar-bg: rgba(239, 241, 245, 0.84);
+  --footer-bg: rgba(246, 247, 249, 0.86);
   --modal-bg: #f6f7f9;
   --card-bg: #ffffff;
   --input-bg: #ffffff;
@@ -41,12 +41,12 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --sidebar-bg: rgba(20, 22, 28, 0.28);
-    --content-bg: rgba(30, 32, 38, 0.92);
-    --content-secondary: rgba(37, 40, 48, 0.88);
-    --toolbar-bg: rgba(24, 26, 34, 0.34);
-    --tabbar-bg: rgba(22, 24, 30, 0.52);
-    --footer-bg: rgba(28, 30, 38, 0.62);
+    --sidebar-bg: rgba(26, 28, 34, 0.74);
+    --content-bg: #1e2026;
+    --content-secondary: #252830;
+    --toolbar-bg: rgba(32, 35, 42, 0.72);
+    --tabbar-bg: rgba(24, 26, 32, 0.84);
+    --footer-bg: rgba(30, 33, 40, 0.88);
     --modal-bg: #242730;
     --card-bg: #2b2f3a;
     --input-bg: #1a1c22;
@@ -81,12 +81,12 @@
 }
 
 :root[data-theme="dark"] {
-  --sidebar-bg: rgba(20, 22, 28, 0.28);
-  --content-bg: rgba(30, 32, 38, 0.92);
-  --content-secondary: rgba(37, 40, 48, 0.88);
-  --toolbar-bg: rgba(24, 26, 34, 0.34);
-  --tabbar-bg: rgba(22, 24, 30, 0.52);
-  --footer-bg: rgba(28, 30, 38, 0.62);
+  --sidebar-bg: rgba(26, 28, 34, 0.74);
+  --content-bg: #1e2026;
+  --content-secondary: #252830;
+  --toolbar-bg: rgba(32, 35, 42, 0.72);
+  --tabbar-bg: rgba(24, 26, 32, 0.84);
+  --footer-bg: rgba(30, 33, 40, 0.88);
   --modal-bg: #242730;
   --card-bg: #2b2f3a;
   --input-bg: #1a1c22;
@@ -274,12 +274,13 @@ html, body {
 }
 
 .tab-add-btn {
-  width: 29px;
+  width: 30px;
   border: none;
   border-left: 1px solid var(--border);
+  border-radius: 0;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1;
   cursor: pointer;
 }
@@ -319,11 +320,11 @@ html, body {
   min-width: 0;
 }
 
-/* Left: Vibrancy Channel Tree (52% default) */
+/* Left: Vibrancy Channel Tree (44% default) */
 .tree-pane {
-  width: 52%;
+  width: 44%;
   min-width: 220px;
-  max-width: 78%;
+  max-width: 75%;
   flex-shrink: 0;
   background: var(--sidebar-bg);
   display: flex;

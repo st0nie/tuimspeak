@@ -835,8 +835,14 @@ function renderInfoPanel(s: AppViewState, sess: SessionViewState): void {
         ${si ? `<tr><th>Bandwidth</th><td>↑ ${esc(formatBytes(si.bandwidthSentLastSecond))}/s · ↓ ${esc(formatBytes(si.bandwidthReceivedLastSecond))}/s</td></tr>` : ""}
       </tbody>
     </table>
-    ${sess.server?.welcomeMessage ? `<div class="welcome-note">${esc(sess.server.welcomeMessage)}</div>` : ""}
+    ${sess.server?.welcomeMessage ? `<div class="welcome-note">${renderInlineBBCode(sess.server.welcomeMessage)}</div>` : ""}
   `;
+  infoEl.querySelectorAll<HTMLElement>("[data-url]").forEach((link) =>
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      window.tsNative?.openUrl(link.dataset.url!);
+    }),
+  );
   infoEl.querySelector("#info-reconnect")?.addEventListener("click", () => send("reconnect", { sessionId: sess.id }));
   infoEl.querySelector("#info-bookmark")?.addEventListener("click", () => send("bookmarkSession", { sessionId: sess.id }));
   infoEl.querySelector("#info-srv-menu")?.addEventListener("click", (e) => {
@@ -866,6 +872,21 @@ function renderBanners(sess: SessionViewState): void {
   stack.innerHTML = parts.join("");
   stack.querySelector("#banner-mic-help")?.addEventListener("click", () => openModal({ kind: "settings", tab: "capture" }));
   stack.querySelector("#banner-dismiss-poke")?.addEventListener("click", () => send("dismissPoke", { sessionId: sess.id }));
+}
+
+function renderInlineBBCode(raw: string): string {
+  return esc(raw)
+    .replace(/\[url=([^\]]+)\]([\s\S]*?)\[\/url\]/gi, (_, u: string, t: string) => {
+      const href = /^https?:\/\//i.test(u) ? u : `https://${u}`;
+      return `<a class="chat-link" data-url="${href}">${t}</a>`;
+    })
+    .replace(/\[url\]([\s\S]*?)\[\/url\]/gi, (_, u: string) => {
+      const href = /^https?:\/\//i.test(u) ? u : `https://${u}`;
+      return `<a class="chat-link" data-url="${href}">${u}</a>`;
+    })
+    .replace(/\[b\]([\s\S]*?)\[\/b\]/gi, "<strong>$1</strong>")
+    .replace(/\[i\]([\s\S]*?)\[\/i\]/gi, "<em>$1</em>")
+    .replace(/\[u\]([\s\S]*?)\[\/u\]/gi, "<u>$1</u>");
 }
 
 function renderSegments(segments: Segment[] | undefined, fallback: string): string {
