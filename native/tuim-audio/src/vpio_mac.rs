@@ -139,7 +139,9 @@ fn check(status: OSStatus, step: &str) -> Result<()> {
     if status == 0 {
         Ok(())
     } else {
-        Err(anyhow!("VoiceProcessingIO {step} failed (OSStatus {status})"))
+        Err(anyhow!(
+            "VoiceProcessingIO {step} failed (OSStatus {status})"
+        ))
     }
 }
 
@@ -196,7 +198,9 @@ extern "C" fn output_render_cb(
         let out = std::slice::from_raw_parts_mut(buf.m_data as *mut f32, total);
 
         ctx.scratch.resize(total, 0.0);
-        let res = ctx.state.fill(&mut ctx.consumer, &mut ctx.scratch, &ctx.policy);
+        let res = ctx
+            .state
+            .fill(&mut ctx.consumer, &mut ctx.scratch, &ctx.policy);
         if res.underrun {
             ctx.stats.underruns.fetch_add(1, Ordering::Relaxed);
         }
@@ -390,10 +394,14 @@ impl VpioDuplex {
             };
 
             let samples_per_ms = (RATE as usize * 2) / 1000;
-            stats.samples_per_ms.store(samples_per_ms, Ordering::Relaxed);
+            stats
+                .samples_per_ms
+                .store(samples_per_ms, Ordering::Relaxed);
 
-            let (playback_producer, playback_consumer) = HeapRb::<f32>::new(samples_per_ms * 1000).split();
-            let (effects_producer, effects_consumer) = HeapRb::<f32>::new(samples_per_ms * 2000).split();
+            let (playback_producer, playback_consumer) =
+                HeapRb::<f32>::new(samples_per_ms * 1000).split();
+            let (effects_producer, effects_consumer) =
+                HeapRb::<f32>::new(samples_per_ms * 2000).split();
             let (cap_producer, cap_consumer) = HeapRb::<f32>::new(RATE as usize).split();
 
             let render_ctx = Box::into_raw(Box::new(RenderContext {
@@ -453,7 +461,10 @@ impl VpioDuplex {
             )?;
 
             check(unsafe { AudioUnitInitialize(unit) }, "AudioUnitInitialize")?;
-            check(unsafe { AudioOutputUnitStart(unit) }, "AudioOutputUnitStart")?;
+            check(
+                unsafe { AudioOutputUnitStart(unit) },
+                "AudioOutputUnitStart",
+            )?;
 
             let stop = Arc::new(AtomicBool::new(false));
             spawn_vpio_capture_framer(cap_consumer, tx, stop.clone());
@@ -504,7 +515,7 @@ impl VpioDuplex {
     /// Push stereo 48 kHz s16le voice playback bytes directly into VPIO Bus 0.
     pub fn play_s16(&mut self, payload: &[u8]) -> bool {
         let mut samples = Vec::with_capacity(payload.len() / 2);
-        for pair in payload.chunks_exact(2) {
+        for pair in payload.as_chunks::<2>().0 {
             samples.push(i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0);
         }
         self.playback_producer.push_slice(&samples) == samples.len()
@@ -513,7 +524,7 @@ impl VpioDuplex {
     /// Push stereo 48 kHz s16le effect bytes directly into VPIO Bus 0 effects mixer.
     pub fn effect_s16(&mut self, payload: &[u8]) {
         let mut samples = Vec::with_capacity(payload.len() / 2);
-        for pair in payload.chunks_exact(2) {
+        for pair in payload.as_chunks::<2>().0 {
             samples.push(i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0);
         }
         self.effects_producer.push_slice(&samples);
@@ -534,11 +545,7 @@ impl Drop for VpioDuplex {
 }
 
 /// Emits 960-sample s16le mono 48 kHz frames straight from VPIO (no resampling needed).
-fn spawn_vpio_capture_framer(
-    mut consumer: HeapCons<f32>,
-    tx: Sender<Out>,
-    stop: Arc<AtomicBool>,
-) {
+fn spawn_vpio_capture_framer(mut consumer: HeapCons<f32>, tx: Sender<Out>, stop: Arc<AtomicBool>) {
     thread::spawn(move || {
         let started = Instant::now();
         let mut heard_signal = false;

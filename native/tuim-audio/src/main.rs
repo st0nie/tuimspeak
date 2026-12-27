@@ -540,7 +540,9 @@ impl App {
                     return Ok(());
                 }
                 Err(e) => {
-                    eprintln!("tuim-audio: VoiceProcessingIO unavailable, falling back to cpal: {e:#}");
+                    eprintln!(
+                        "tuim-audio: VoiceProcessingIO unavailable, falling back to cpal: {e:#}"
+                    );
                     self.output = prev_out;
                 }
             }
@@ -662,8 +664,7 @@ fn to_device(resampler: &mut StreamResampler, channels: usize, payload: &[u8]) -
     let resampled = resampler.process(&planar);
     let frames = resampled[0].len();
     let mut interleaved = Vec::with_capacity(frames * channels);
-    for f in 0..frames {
-        let (l, r) = (resampled[0][f], resampled[1][f]);
+    for (&l, &r) in resampled[0].iter().zip(&resampled[1]) {
         match channels {
             1 => interleaved.push((l + r) * 0.5),
             n => {

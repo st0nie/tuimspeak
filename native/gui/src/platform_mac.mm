@@ -5,13 +5,14 @@
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <mach-o/dyld.h>
+#import <objc/runtime.h>
 
 #include <filesystem>
 #include <memory>
 #include <sstream>
 #include <vector>
 
-@interface TuimMacController : NSObject <NSMenuDelegate>
+@interface TuimMacController : NSObject <NSMenuDelegate, NSApplicationDelegate>
 @property(nonatomic, weak) NSWindow* mainWindow;
 @property(nonatomic, strong) NSStatusItem* statusItem;
 @property(nonatomic, strong) NSMenuItem* trayToggleWindowItem;
@@ -22,11 +23,50 @@
 @property(nonatomic, strong) NSMenuItem* menuSpkItem;
 @property(nonatomic, strong) NSMenu* bookmarksMenu;
 @property(nonatomic, strong) NSMenuItem* menuBookmarkCurrentItem;
+@property(nonatomic, assign) BOOL userHidWindow;
+- (void)showMainWindow:(id)sender;
 @end
 
 namespace {
 tuim::MacAppCallbacks g_callbacks;
 TuimMacController* g_macController = nil;
+BOOL g_reopenHookInstalled = NO;
+
+typedef BOOL (*ReopenIMP)(id, SEL, NSApplication*, BOOL);
+ReopenIMP g_origReopenIMP = nullptr;
+
+static BOOL TuimSwizzledReopen(id self, SEL _cmd, NSApplication* app, BOOL hasVisibleWindows) {
+  if (g_macController) {
+    [g_macController showMainWindow:nil];
+  }
+  if (g_origReopenIMP) {
+    return g_origReopenIMP(self, _cmd, app, hasVisibleWindows);
+  }
+  return YES;
+}
+
+static void InstallDockReopenHook() {
+  if (g_reopenHookInstalled) return;
+  id delegate = [NSApp delegate];
+  if (!delegate) {
+    [NSApp setDelegate:g_macController];
+    g_reopenHookInstalled = YES;
+    return;
+  }
+  if (delegate == g_macController) {
+    g_reopenHookInstalled = YES;
+    return;
+  }
+  Class cls = [delegate class];
+  SEL sel = @selector(applicationShouldHandleReopen:hasVisibleWindows:);
+  Method existing = class_getInstanceMethod(cls, sel);
+  if (existing) {
+    g_origReopenIMP = (ReopenIMP)method_setImplementation(existing, (IMP)TuimSwizzledReopen);
+  } else {
+    class_addMethod(cls, sel, (IMP)TuimSwizzledReopen, "B@:@B");
+  }
+  g_reopenHookInstalled = YES;
+}
 
 NSImage* CreateTrayTemplateImage() {
   NSImage* img = [NSImage imageWithSize:NSMakeSize(18, 18)
@@ -79,23 +119,48 @@ NSImage* CreateTrayTemplateImage() {
 
 - (void)showMainWindow:(id)sender {
   (void)sender;
+  self.userHidWindow = NO;
   NSWindow* win = self.mainWindow;
-  if (!win) return;
-  if ([win isMiniaturized]) {
-    [win deminiaturize:nil];
+  if (g_callbacks.onShowWindow) {
+    g_callbacks.onShowWindow();
   }
-  [win makeKeyAndOrderFront:nil];
+  if (win) {
+    if ([win isMiniaturized]) {
+      [win deminiaturize:nil];
+    }
+    [win makeKeyAndOrderFront:nil];
+  }
+  [NSApp unhide:nil];
   [NSApp activateIgnoringOtherApps:YES];
 }
 
 - (void)hideMainWindow:(id)sender {
   (void)sender;
+  self.userHidWindow = YES;
   NSWindow* win = self.mainWindow;
-  if (!win) return;
-  if (([win styleMask] & NSWindowStyleMaskFullScreen) != 0) {
+  if (win && ([win styleMask] & NSWindowStyleMaskFullScreen) != 0) {
     [win toggleFullScreen:nil];
   }
-  [win orderOut:nil];
+  if (g_callbacks.onHideWindow) {
+    g_callbacks.onHideWindow();
+  } else if (win) {
+    [win orderOut:nil];
+  }
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication*)sender hasVisibleWindows:(BOOL)flag {
+  (void)sender;
+  (void)flag;
+  [self showMainWindow:nil];
+  return YES;
+}
+
+- (void)onAppDidBecomeActive:(NSNotification*)note {
+  (void)note;
+  NSWindow* win = self.mainWindow;
+  if (win && (self.userHidWindow || [win isMiniaturized])) {
+    [self showMainWindow:nil];
+  }
 }
 
 - (void)toggleMainWindow:(id)sender {
@@ -444,11 +509,21 @@ void SetupMacAppIntegration(void* nsWindowHandle, MacAppCallbacks callbacks) {
       g_macController.statusItem = item;
     }
 
-    // 3. Dock Icon Click -> Restore window if minimized or hidden in background
-    [[NSAppleEventManager sharedAppleEventManager] setEventHandler:g_macController
-                                                       andSelector:@selector(handleReopenEvent:withReplyEvent:)
-                                                     forEventClass:kCoreEventClass
-                                                        andEventID:kAEReopenApplication];
+    // 3. Dock Icon Click & Cmd+Tab Activation -> Restore window if minimized or hidden in background.
+    // Hook both immediately and on next main-loop tick (after AppKit finishLaunching sets its delegate/AE handler).
+    [[NSNotificationCenter defaultCenter] addObserver:g_macController
+                                             selector:@selector(onAppDidBecomeActive:)
+                                                 name:NSApplicationDidBecomeActiveNotification
+                                               object:NSApp];
+    InstallDockReopenHook();
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (!g_macController) return;
+      InstallDockReopenHook();
+      [[NSAppleEventManager sharedAppleEventManager] setEventHandler:g_macController
+                                                         andSelector:@selector(handleReopenEvent:withReplyEvent:)
+                                                       forEventClass:kCoreEventClass
+                                                          andEventID:kAEReopenApplication];
+    });
   }
 }
 
@@ -551,6 +626,7 @@ void MinimizeMainWindow(void* nsWindowHandle) {
 void TeardownMacAppIntegration() {
   @autoreleasepool {
     if (!g_macController) return;
+    [[NSNotificationCenter defaultCenter] removeObserver:g_macController];
     [[NSAppleEventManager sharedAppleEventManager] removeEventHandlerForEventClass:kCoreEventClass
                                                                         andEventID:kAEReopenApplication];
     if (g_macController.statusItem) {

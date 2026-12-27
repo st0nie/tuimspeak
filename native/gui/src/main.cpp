@@ -130,6 +130,17 @@ class TuimSpeakApp : public WindowListener {
                   R"(,"replaceActive":)" + (replaceActive ? "true" : "false") + "}}");
             },
             .onBookmarkCurrent = [this]() { backend_.Send(R"({"cmd":"bookmarkSession","args":{}})"); },
+            .onShowWindow = [this]() {
+              if (window_) {
+                if (window_->is_minimized()) window_->Restore();
+                window_->Show();
+              }
+            },
+            .onHideWindow = [this]() {
+              if (window_) {
+                window_->Hide();
+              }
+            },
             .onQuit = [this]() {
               app_->PostTask([this]() { QuitCleanly(); });
             },

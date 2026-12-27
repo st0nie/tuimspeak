@@ -10,6 +10,8 @@ struct MacAppCallbacks {
   std::function<void()> onToggleSpeaker;
   std::function<void(int, bool)> onConnectBookmark;
   std::function<void()> onBookmarkCurrent;
+  std::function<void()> onShowWindow;
+  std::function<void()> onHideWindow;
   std::function<void()> onQuit;
 };
 
