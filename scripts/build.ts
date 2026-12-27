@@ -56,8 +56,22 @@ for (const bin of ["ts-connector", "tuim-audio"]) {
   chmodSync(dst, 0o755);
 }
 
-// Ad-hoc sign the bundle so macOS Gatekeeper / TCC treats it cleanly
-spawnSync("codesign", ["--force", "--deep", "--sign", "-", appDest], { stdio: "inherit" });
+// Ad-hoc sign inside-out so helper binaries (especially tuim-audio) share com.tuimspeak.macos
+// instead of getting random auto-generated signing IDs (so macOS Control Center resolves our app icon).
+const frameworksDir = join(appDest, "Contents", "Frameworks");
+if (existsSync(frameworksDir)) {
+  spawnSync("sh", ["-c", `find "${frameworksDir}" -name '*.dylib' -exec codesign --force --sign - {} +`], {
+    stdio: "inherit",
+  });
+}
+for (const bin of ["tuimspeak-core", "ts-connector", "tuim-audio"]) {
+  spawnSync(
+    "codesign",
+    ["--force", "--sign", "-", "--identifier", "com.tuimspeak.macos", join(macosDest, bin)],
+    { stdio: "inherit" },
+  );
+}
+spawnSync("codesign", ["--force", "--sign", "-", appDest], { stdio: "inherit" });
 
 // Refresh LaunchServices & IconServices registration so Control Center / Dock pick up AppIcon.icns immediately
 spawnSync(
