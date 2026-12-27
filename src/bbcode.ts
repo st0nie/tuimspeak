@@ -53,7 +53,6 @@ export function parseBBCode(input: string): Segment[] {
         if (closing) urls.pop();
         else urls.push(arg?.replace(/^"|"$/g, ""));
         style.url = urls[urls.length - 1];
-        // [url]https://x[/url] has no argument: the text is the link.
         if (!closing && !arg) style.url = "";
         break;
       default:
@@ -74,9 +73,4 @@ export function plainText(input: string): string {
   return parseBBCode(input)
     .map((s) => s.text)
     .join("");
-}
-
-/** OSC 8 hyperlink; terminals make it clickable (with a modifier while mouse tracking is on). */
-export function hyperlink(text: string, url: string): string {
-  return `\x1b]8;;${url}\x1b\\${text}\x1b]8;;\x1b\\`;
 }

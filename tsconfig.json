@@ -3,7 +3,6 @@
     "target": "ES2023",
     "module": "Preserve",
     "moduleResolution": "bundler",
-    "jsx": "react-jsx",
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
@@ -11,12 +10,18 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "types": [
       "bun"
     ]
   },
   "include": [
     "src",
+    "gui",
     "test",
     "scripts"
   ]

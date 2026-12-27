@@ -4,3 +4,6 @@ target/
 *.log
 .env
 __pycache__/
+native/ultralight-sdk/
+native/gui/build/
+*.app/

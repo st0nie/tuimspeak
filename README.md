@@ -1,56 +1,59 @@
-# tuimspeak
+# TuimSpeak
 
-A TeamSpeak client for the terminal, with full mouse support. Runs on macOS, Linux and Windows, connects to TeamSpeak 3, TeamSpeak 6 and TeaSpeak servers.
+A native macOS TeamSpeak 3 / TeamSpeak 6 / TeaSpeak client powered by **Ultralight 2.0**, with frosted-glass macOS window chrome, Auto Volume (AGC), live dBFS level metering, adaptive Noise Gate, and full TeamSpeak identity & server login management.
 
-It talks to servers through the `ts-connector` from [WebSpeak3](https://github.com/WebSpeak3/webspeak3) (built on [tsclientlib](https://github.com/ReSpeak/tsclientlib)) and drives your microphone and speakers through a small Rust helper, `tuim-audio`. The UI is React 19 + Ink 8 on Bun.
+It talks to servers through `ts-connector` from [WebSpeak3](https://github.com/WebSpeak3/webspeak3) (built on [tsclientlib](https://github.com/ReSpeak/tsclientlib)) and drives your microphone and speakers through `tuim-audio` (CoreAudio).
 
 ## Features
 
-- Channel tree with talking, whispering, away and mute icons; filter with `/`; double-click to join; drag a person onto a channel to move them
-- Server, channel and private chat tabs, server log, BBCode, clickable links
-- Voice: voice activation with a live level meter, toggle to talk, push to talk (mouse button or a held key), whisper lists (hold or lock), per-person volume and local mute
-- Right-click menus for everything; dialogs you can click through
-- Moderation: move, kick, ban, ban list, complaints, server and channel groups, offline messages, server settings, ServerQuery login
-- Channel file browser: download, upload, folders, rename, delete
-- Connection info (ping, loss, traffic), notification sounds, desktop notifications
-- Bookmarks, several servers at once, persistent identity
-- `--demo` mode with a simulated server
+- **Native macOS GUI (Ultralight 2.0)**: `WindowFlags::CustomChrome`, native `BackdropMaterial::Window` vibrancy, integrated traffic-light window controls, automatic Light/Dark theme sync, native `NSOpenPanel` / `NSSavePanel`, `NSPasteboard`, Finder reveal, and proactive `AVFoundation` microphone permission.
+- **Voice Processing — Auto Volume, Level & Noise Gate**:
+  - **Auto Volume (AGC)**: frame-derived smooth attack/release gain control with per-sample gain ramping (zero zipper noise), soft tanh limiter, frozen gain while gated, and configurable target level & max boost.
+  - **Live Level Meter**: real-time raw input RMS, post-AGC output dBFS, ambient noise-floor band, live AGC gain badge, and interactive threshold bar in both the voice dock and Settings calibration panel.
+  - **Noise Gate & VAD**: manual or adaptive rolling-percentile Auto Gate with 80 Hz high-pass detector, 4.4 dB hysteresis, configurable hangover, optional gate during PTT/Toggle, and local-only **Mic Test** calibration mode (never transmits while calibrating).
+  - **Per-user Volume & Whisper**: 0–200% per-UID volume slider, local mute, whisper lists (hold or click-lock), and incoming whisper allow/block lists.
+- **Full TeamSpeak Login & Identity Management**:
+  - Connect via `host[:port]` or `ts3server://` link, nickname, server password, channel password, default channel, privilege key/token, and server type (`auto` / `teamspeak` / `teaspeak`).
+  - Saved bookmarks with optional password storage and auto-connect on launch.
+  - Multi-profile **Identity Manager** (`~/.config/tuimspeak/identities/*.ini`): create, switch default, rename, delete, and import/export `.ini` files via native macOS file dialogs.
+  - ServerQuery admin login, multiple simultaneous server tabs.
+- **Complete Client & Moderation Suite**:
+  - Filterable channel tree with drag-and-drop client moving and right-click context menus.
+  - Server, channel, and private chat tabs with BBCode rendering, clickable links, poke banners, and macOS notifications.
+  - Kick, ban, ban list, complaints, server & channel groups, offline messages, server settings, and channel file browser (upload/download via native macOS panels).
+  - `--demo` mode with a simulated server.
 
-## Install
+## Building from Source (macOS Apple Silicon)
 
-macOS and Linux:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/st0nie/tuimspeak/main/install.sh | sh
-```
-
-Windows (PowerShell, then use Windows Terminal):
-
-```powershell
-irm https://raw.githubusercontent.com/st0nie/tuimspeak/main/install.ps1 | iex
-```
-
-tuimspeak checks for updates once a day and installs them in the background; `tuimspeak update` updates right away.
-
-## From source
+Prerequisites: Xcode Command Line Tools, CMake ≥ 3.20, Rust (`rustup`), Bun, and the Ultralight 2.0 macOS SDK extracted to `native/ultralight-sdk/` (or set `ULTRALIGHT_SDK_DIR`).
 
 ```sh
-git clone --recursive <this repo> && cd tuimspeak
+git submodule update --init --recursive
 bun install
-bun run build:native      # needs Rust, cmake, clang (and ALSA headers on Linux)
-bun run dev --demo        # try it without a server
-bun run dev voice.example.com -n alice
+bun run build:native      # builds ts-connector and tuim-audio
+bun run build             # builds frontend, Ultralight host, standalone backend, and dist/TuimSpeak.app
 ```
 
-Release archives for linux-x64, linux-arm64, darwin-arm64 (Apple Silicon) and windows-x64 are built by CI. Intel Macs build from source.
+## Running
 
-## Documentation
+```sh
+# Launch packaged native macOS app
+open dist/TuimSpeak.app
 
-- [User guide](docs/tuimspeak-user-guide.md): installing, talking, whispering, chat, files, moderation, troubleshooting
-- [Configuration reference](docs/configuration.md): command line, `config.json`, bookmarks, identities
-- [Architecture](docs/tuimspeak-architecture.md): how it works; changes start here
-- [Development](docs/development.md): building, testing, conventions
+# Launch in demo mode (no server needed)
+dist/TuimSpeak.app/Contents/MacOS/TuimSpeak --demo
+
+# Development mode (rebuilds UI + incremental CMake build)
+bun run dev:demo
+```
+
+## Testing
+
+```sh
+bun test
+bun run typecheck
+```
 
 ## License
 
-MIT. `native/webspeak3` is WebSpeak3 (MIT); tsclientlib is MIT OR Apache-2.0. Release archives include all three licenses.
+MIT. `native/webspeak3` is WebSpeak3 (MIT); tsclientlib is MIT OR Apache-2.0.

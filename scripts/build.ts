@@ -1,46 +1,62 @@
 #!/usr/bin/env bun
 /**
- * Compiles tuimspeak into one self-contained executable (architecture §12):
- *   bun scripts/build.ts [--target bun-linux-x64-baseline] [--outfile dist/tuimspeak]
- * The target names Bun's official runtime, so the binary does not depend on
- * the build machine's Bun.
+ * Full release packager for macOS:
+ *   1. Builds GUI assets + Ultralight TuimSpeak.app
+ *   2. Compiles src/main.ts into standalone tuimspeak-core binary
+ *   3. Copies tuimspeak-core, ts-connector, tuim-audio into dist/TuimSpeak.app/Contents/MacOS/
  */
-import type { BunPlugin } from "bun";
-import { parseArgs } from "node:util";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 
-const hostTarget = `bun-${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
+const root = resolve(import.meta.dir, "..");
+const distDir = join(root, "dist");
+const appDest = join(distDir, "TuimSpeak.app");
+const macosDest = join(appDest, "Contents", "MacOS");
 
-const { values } = parseArgs({
-  args: Bun.argv.slice(2),
-  options: {
-    target: { type: "string", default: hostTarget },
-    outfile: { type: "string", default: "dist/tuimspeak" },
-  },
-});
+function run(cmd: string, args: string[]) {
+  const res = spawnSync(cmd, args, { stdio: "inherit", cwd: root });
+  if (res.status !== 0) process.exit(res.status ?? 1);
+}
 
-// Ink loads React DevTools only when DEV=true and the package resolves at
-// runtime, but the bundler hoists the import to startup. Give it an empty module.
-const noDevtools: BunPlugin = {
-  name: "no-react-devtools",
-  setup(build) {
-    build.onResolve({ filter: /^react-devtools-core$/ }, () => ({ path: "react-devtools-core", namespace: "stub" }));
-    build.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
-      contents: "export default { initialize() {}, connectToDevTools() {} };",
-      loader: "js",
-    }));
-  },
-};
+// Ensure native Rust helpers exist
+const nativeRelease = join(root, "native", "target", "release");
+if (!existsSync(join(nativeRelease, "ts-connector")) || !existsSync(join(nativeRelease, "tuim-audio"))) {
+  run("bun", ["run", join(root, "scripts", "build-native.ts")]);
+}
 
-const result = await Bun.build({
-  entrypoints: ["src/main.tsx"],
-  compile: { target: values.target as Bun.Build.CompileTarget, outfile: values.outfile },
+// Build UI + Ultralight host bundle
+run("bun", ["run", join(root, "scripts", "build-gui.ts")]);
+
+// Copy bundle to dist/TuimSpeak.app
+mkdirSync(distDir, { recursive: true });
+rmSync(appDest, { recursive: true, force: true });
+cpSync(join(root, "native", "gui", "build", "TuimSpeak.app"), appDest, { recursive: true });
+
+// Compile standalone Bun backend binary into TuimSpeak.app/Contents/MacOS/tuimspeak-core
+const hostTarget = `bun-darwin-${process.arch === "arm64" ? "arm64" : "x64"}` as Bun.Build.CompileTarget;
+const coreOut = join(macosDest, "tuimspeak-core");
+console.log(`\n==> Compiling standalone backend -> ${coreOut}`);
+const buildRes = await Bun.build({
+  entrypoints: [join(root, "src", "main.ts")],
+  compile: { target: hostTarget, outfile: coreOut },
   minify: true,
-  sourcemap: "linked",
-  plugins: [noDevtools],
   define: { "process.env.NODE_ENV": '"production"' },
 });
-if (!result.success) {
-  for (const log of result.logs) console.error(log);
+if (!buildRes.success) {
+  for (const log of buildRes.logs) console.error(log);
   process.exit(1);
 }
-console.log(`built ${values.outfile} (${values.target})`);
+
+// Bundle Rust helpers next to executable
+for (const bin of ["ts-connector", "tuim-audio"]) {
+  const src = join(nativeRelease, bin);
+  const dst = join(macosDest, bin);
+  copyFileSync(src, dst);
+  chmodSync(dst, 0o755);
+}
+
+// Ad-hoc sign the bundle so macOS Gatekeeper / TCC treats it cleanly
+spawnSync("codesign", ["--force", "--deep", "--sign", "-", appDest], { stdio: "inherit" });
+
+console.log(`\nDone! Launch with:\n  open "${appDest}"\n  # or demo mode:\n  "${join(macosDest, "TuimSpeak")}" --demo`);

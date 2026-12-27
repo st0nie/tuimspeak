@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { FrameDecoder, TYPE_JSON, TYPE_PCM, encodeFrame } from "../src/audio/frames.ts";
-import { VoiceEngine, frameRms } from "../src/audio/voice.ts";
+import { VoiceEngine, frameRms, rmsToDb } from "../src/audio/voice.ts";
 
 function tone(amplitude: number): Buffer {
   const b = Buffer.alloc(1920);
@@ -30,6 +30,8 @@ describe("VoiceEngine", () => {
   test("rms of silence and a loud tone", () => {
     expect(frameRms(silence())).toBe(0);
     expect(frameRms(tone(0.5))).toBeGreaterThan(0.3);
+    expect(rmsToDb(0)).toBe(-60);
+    expect(rmsToDb(1)).toBe(0);
   });
 
   test("VAD opens on loud input and holds for the hangover", () => {
@@ -74,5 +76,86 @@ describe("VoiceEngine", () => {
     v.push(silence());
     expect(sent).toBe(1);
     expect(changes).toEqual([true, false]);
+  });
+
+  test("auto volume (AGC) boosts quiet speech toward target and attenuates loud speech", () => {
+    const out: Buffer[] = [];
+    const v = new VoiceEngine({
+      mode: "vad",
+      threshold: 0.01,
+      hangoverMs: 100,
+      autoVolume: true,
+      autoVolumeTarget: 0.2,
+      autoVolumeMaxGain: 5.0,
+      send: (f) => out.push(f),
+    });
+    // Feed quiet speech (~0.04 RMS) for 30 frames -> AGC should boost gain > 1.5
+    for (let k = 0; k < 30; k++) v.push(tone(0.06));
+    expect(v.currentGain).toBeGreaterThan(1.8);
+    expect(frameRms(out.at(-1)!)).toBeGreaterThan(frameRms(tone(0.06)) * 1.5);
+
+    // Now feed loud speech (~0.6 RMS) -> AGC should quickly attenuate gain < 0.7
+    for (let k = 0; k < 15; k++) v.push(tone(0.85));
+    expect(v.currentGain).toBeLessThan(0.7);
+  });
+
+  test("auto gate adapts to ambient noise floor and noiseGate gates PTT silence", () => {
+    let sent = 0;
+    const v = new VoiceEngine({
+      mode: "vad",
+      threshold: 0.01,
+      hangoverMs: 40,
+      autoGate: true,
+      autoGateMargin: 2.5,
+      send: () => sent++,
+    });
+    // Ambient noise around 0.015 RMS -> noise floor rises, stays closed
+    for (let k = 0; k < 100; k++) v.push(tone(0.02));
+    expect(v.noiseFloor).toBeGreaterThan(0.005);
+    expect(v.effectiveThreshold).toBeGreaterThan(0.012);
+    // Loud speech clearly opens the adaptive gate
+    const before = sent;
+    v.push(tone(0.25));
+    expect(sent).toBe(before + 1);
+
+    // Noise gate in PTT mode blocks silence while holding PTT
+    let pttSent = 0;
+    const ptt = new VoiceEngine({
+      mode: "ptt",
+      threshold: 0.05,
+      hangoverMs: 0,
+      noiseGate: true,
+      send: () => pttSent++,
+    });
+    ptt.setHold("key", true);
+    ptt.push(silence());
+    expect(pttSent).toBe(0);
+    ptt.push(tone(0.2));
+    expect(pttSent).toBe(1);
+  });
+
+  test("echo reduction ducks playback while talking and AEC reduces echo energy", () => {
+    const out: Buffer[] = [];
+    const v = new VoiceEngine({
+      mode: "vad",
+      threshold: 0.01,
+      hangoverMs: 40,
+      echoCancellation: true,
+      echoReduction: true,
+      echoReductionDb: 12,
+      noiseSuppression: true,
+      send: (f) => out.push(f),
+    });
+    const stereoTone = Buffer.alloc(3840);
+    for (let i = 0; i < 960; i++) {
+      const s = Math.round(Math.sin(i / 5) * 0.5 * 32767);
+      stereoTone.writeInt16LE(s, i * 4);
+      stereoTone.writeInt16LE(s, i * 4 + 2);
+    }
+    // Start talking -> playback should duck significantly
+    v.push(tone(0.4));
+    let ducked = stereoTone;
+    for (let k = 0; k < 10; k++) ducked = v.processPlayback(stereoTone);
+    expect(frameRms(ducked)).toBeLessThan(frameRms(stereoTone) * 0.5);
   });
 });

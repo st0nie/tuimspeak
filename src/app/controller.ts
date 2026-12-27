@@ -2,25 +2,33 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unl
 import { basename, extname, join } from "node:path";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { AudioProcess, type AudioDevice } from "../audio/process.ts";
-import { VoiceEngine } from "../audio/voice.ts";
+import { VoiceEngine, type VoiceTelemetry } from "../audio/voice.ts";
 import { renderSound, type SoundName } from "../audio/sounds.ts";
 import { ConnectorProcess, type ConnectOptions, type ConnectorLike } from "../connector/process.ts";
 import { MAX_DOWNLOAD_BYTES, MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES } from "../connector/commands.ts";
 import type { ClientInfo, ConnectorEvent, FileEntry } from "../connector/protocol.ts";
 import {
+  deleteIdentity,
   expandHome,
+  exportIdentityFile,
+  importIdentityFile,
+  listIdentities,
   loadIdentity,
+  renameIdentity,
+  sanitizeIdentityName,
   saveBookmarks,
   saveConfig,
   saveIdentity,
   type Bookmark,
   type Config,
+  type HoldKey,
+  type IdentityInfo,
+  type KeyAction,
 } from "../config/config.ts";
-import type { HoldKeyName, KeyAction } from "../mouse/sgr.ts";
 import { Session } from "../session/session.ts";
 import type { SessionState } from "../state/session.ts";
 import { desktopNotify } from "../notify.ts";
-import { plainText } from "../ui/bbcode.ts";
+import { plainText } from "../bbcode.ts";
 import { log } from "../log.ts";
 
 export interface MenuItem {
@@ -70,16 +78,20 @@ export interface AppState {
   activeId: string | null;
   config: Config;
   bookmarks: Bookmark[];
+  identities: IdentityInfo[];
   audio: AudioStatus;
   micMuted: boolean;
   speakerMuted: boolean;
+  micTesting: boolean;
   talking: boolean;
-  /** Input level 0..1 for the meter, throttled. */
+  /** Input level 0..1 for the meter (post-AGC), throttled. */
   level: number;
+  /** Rich voice telemetry (raw/processed level, peak, AGC gain, noise floor, gate state). */
+  voice: VoiceTelemetry;
   toggled: boolean;
-  /** Some hold source currently whispers (§8.3). */
+  /** Some hold source currently whispers. */
   whisperHeld: boolean;
-  /** The terminal answered the kitty keyboard query; hold keys really hold (§8.2). */
+  /** Native key release events are available; hold keys really hold. */
   kittyKeys: boolean;
   terminalFocused: boolean;
   dialog: Dialog | null;
@@ -146,8 +158,8 @@ export class Controller {
   private lastLevelUpdate = 0;
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
   private pollTimer: ReturnType<typeof setInterval> | undefined;
-  /** Hold keys latched on by a press in terminals without key releases. */
-  private readonly latchedKeys = new Set<HoldKeyName>();
+  /** Hold keys latched on by a press when key releases are unavailable. */
+  private readonly latchedKeys = new Set<HoldKey>();
   private whisperPressAt = 0;
   private readonly downloads: Download[] = [];
   private readonly now: () => number;
@@ -159,11 +171,23 @@ export class Controller {
       activeId: null,
       config: options.config,
       bookmarks: options.bookmarks,
+      identities: options.persist === false ? [{ name: "default", exists: false, preview: "Demo identity", size: 0, modifiedAt: 0 }] : listIdentities(),
       audio: { state: "unavailable", message: "Audio helper not found" },
       micMuted: false,
       speakerMuted: false,
+      micTesting: false,
       talking: false,
       level: 0,
+      voice: {
+        rawLevel: 0,
+        level: 0,
+        peak: 0,
+        gain: 1,
+        noiseFloor: 0.003,
+        effectiveThreshold: options.config.vadThreshold,
+        gateOpen: false,
+        talking: false,
+      },
       toggled: false,
       whisperHeld: false,
       kittyKeys: false,
@@ -176,7 +200,21 @@ export class Controller {
       mode: options.config.talkMode,
       threshold: options.config.vadThreshold,
       hangoverMs: options.config.vadHangoverMs,
-      send: (frame) => this.activeSession()?.sendAudio(frame),
+      autoVolume: options.config.autoVolume,
+      autoVolumeTarget: options.config.autoVolumeTarget,
+      autoVolumeMaxGain: options.config.autoVolumeMaxGain,
+      inputGain: options.config.inputGain,
+      autoGate: options.config.autoGate,
+      autoGateMargin: options.config.autoGateMargin,
+      noiseGate: options.config.noiseGate,
+      echoCancellation: options.config.echoCancellation,
+      echoReduction: options.config.echoReduction,
+      echoReductionDb: options.config.echoReductionDb,
+      noiseSuppression: options.config.noiseSuppression,
+      send: (frame) => {
+        // Never transmit to a live server while in local Mic Calibration test mode.
+        if (!this.state.micTesting) this.activeSession()?.sendAudio(frame);
+      },
       onTalkingChange: (talking) => {
         this.store.setState({ talking });
         this.activeSession()?.setSelfTalking(talking);
@@ -196,8 +234,8 @@ export class Controller {
     return this.session(this.state.activeId);
   }
 
-  /** Keys the stdin tap should report: the hold keys (§8.2), plus F1/F2, which Ink does not expose. */
-  holdKeys(): HoldKeyName[] {
+  /** Keys the host window should forward as press/release events. */
+  holdKeys(): HoldKey[] {
     return [this.state.config.pttKey, this.state.config.whisperKey, "f1", "f2"];
   }
 
@@ -214,7 +252,7 @@ export class Controller {
       const now = this.now();
       if (now - this.lastLevelUpdate >= LEVEL_UPDATE_MS) {
         this.lastLevelUpdate = now;
-        this.store.setState({ level: this.voice.level });
+        this.store.setState({ level: this.voice.level, voice: this.voice.telemetry() });
       }
     });
     audio.on("event", (event) => {
@@ -232,7 +270,7 @@ export class Controller {
         case "captureStopped":
           break;
         case "silentInput":
-          this.notify("The microphone delivers only silence. On macOS, allow your terminal app under System Settings > Privacy & Security > Microphone.", "error");
+          this.notify("The microphone delivers only silence. Allow TuimSpeak under macOS System Settings > Privacy & Security > Microphone.", "error");
           break;
         case "stats":
           log.debug(`audio stats: underruns=${event.underruns} overflows=${event.overflows} buffered=${event.bufferedMs}ms`);
@@ -261,17 +299,29 @@ export class Controller {
     this.audio?.open(input, output);
   }
 
-  /** Capture runs only while connected and unmuted, so the OS mic indicator tells the truth (§4.4). */
+  /** Enable mic capture even while disconnected so the user can calibrate level / gate / auto volume. */
+  setMicTest(enabled: boolean): void {
+    this.store.setState({ micTesting: enabled });
+    this.syncCapture();
+  }
+
+  /** Capture runs while connected (and unmuted) or while calibrating the mic in Settings. */
   private syncCapture(): void {
     const connected = [...this.sessions.values()].some((s) => s.connected);
-    const want = connected && !this.state.micMuted && this.state.audio.state === "ready";
+    const want = (connected || this.state.micTesting) && !this.state.micMuted && this.state.audio.state === "ready";
     this.audio?.setCapture(want);
-    if (!want) this.store.setState({ level: 0 });
+    if (!want) {
+      this.store.setState((s) => ({
+        level: 0,
+        voice: { ...s.voice, rawLevel: 0, level: 0, peak: 0, gateOpen: false, talking: false },
+      }));
+    }
   }
 
   private playback(sessionId: string, pcm: Buffer): void {
     if (sessionId !== this.state.activeId || this.state.speakerMuted) return;
-    this.audio?.play(pcm);
+    const processed = this.voice.processPlayback(pcm);
+    this.audio?.play(processed);
   }
 
   playSound(name: SoundName): void {
@@ -283,7 +333,7 @@ export class Controller {
   // ---- sessions (§5.2, §9.1) ------------------------------------------------
 
   private createConnector(request: ConnectRequest): ConnectorLike | undefined {
-    const identityName = request.identityName ?? "default";
+    const identityName = request.identityName ?? this.state.config.defaultIdentity ?? "default";
     const options: ConnectOptions = { ...request, identity: request.identity ?? loadIdentity(identityName) };
     if (this.options.connectorFactory) return this.options.connectorFactory(request);
     if (!this.options.connectorBinary) {
@@ -299,14 +349,17 @@ export class Controller {
     const connector = this.createConnector(request);
     if (!connector) return undefined;
     const id = `s${this.nextSessionId++}`;
-    const identityName = request.identityName ?? "default";
+    const identityName = request.identityName ?? this.state.config.defaultIdentity ?? "default";
     const session = new Session({
       id,
       label: request.label ?? request.address,
       address: request.address,
       connector,
       onIdentity: (identity) => {
-        if (this.options.persist !== false && !request.identity && !loadIdentity(identityName)) saveIdentity(identity, identityName);
+        if (this.options.persist !== false && !request.identity && !loadIdentity(identityName)) {
+          saveIdentity(identity, identityName);
+          this.refreshIdentities();
+        }
       },
       onAudio: (pcm) => this.playback(id, pcm),
       onEvent: (event, before) => this.onSessionEvent(session, event, before),
@@ -361,7 +414,6 @@ export class Controller {
         if (active) this.joinLeaveSounds(before, state);
         break;
       case "poke":
-        process.stdout.write("\x07");
         this.playSound("poke");
         this.desktop(`${event.from} poked you`, plainText(event.message) || state.server?.serverName || "");
         break;
@@ -538,8 +590,8 @@ export class Controller {
     this.setWhisperHold("mouse", false);
   }
 
-  /** A configured hold key from the stdin tap. */
-  holdKey(key: HoldKeyName, action: KeyAction): void {
+  /** A configured hold key from the host window. */
+  holdKey(key: HoldKey, action: KeyAction): void {
     if (action === "repeat") return;
     const { pttKey, whisperKey } = this.state.config;
     if (key !== pttKey && key !== whisperKey) {
@@ -757,8 +809,73 @@ export class Controller {
       nickname: b.nickname || this.state.config.nickname,
       defaultChannel: b.defaultChannel,
       serverPassword: b.serverPassword,
-      identityName: b.identity,
+      channelPassword: b.channelPassword,
+      privilegeKey: b.privilegeKey,
+      serverType: b.serverType,
+      identityName: b.identity || this.state.config.defaultIdentity,
     });
+  }
+
+  // ---- identities (user login profiles) ---------------------------------------------
+
+  refreshIdentities(): void {
+    if (this.options.persist === false) return;
+    this.store.setState({ identities: listIdentities() });
+  }
+
+  createIdentityProfile(name: string): string {
+    const clean = sanitizeIdentityName(name);
+    const current = this.state.identities;
+    if (!current.some((i) => i.name === clean)) {
+      this.store.setState({
+        identities: [...current, { name: clean, exists: false, preview: "Will be generated on first connect", size: 0, modifiedAt: 0 }],
+      });
+    }
+    this.setConfig({ defaultIdentity: clean });
+    this.notify(`Identity profile "${clean}" selected`);
+    return clean;
+  }
+
+  importIdentity(sourcePath: string, name?: string): IdentityInfo | undefined {
+    try {
+      const info = importIdentityFile(sourcePath, name);
+      this.refreshIdentities();
+      this.setConfig({ defaultIdentity: info.name });
+      this.notify(`Imported identity "${info.name}"`);
+      return info;
+    } catch (err) {
+      this.notify(`Can't import identity: ${(err as Error).message}`, "error");
+      return undefined;
+    }
+  }
+
+  exportIdentity(name: string, destPath: string): boolean {
+    try {
+      exportIdentityFile(name, destPath);
+      this.notify(`Exported identity "${name}"`);
+      return true;
+    } catch (err) {
+      this.notify(`Can't export identity: ${(err as Error).message}`, "error");
+      return false;
+    }
+  }
+
+  renameIdentityProfile(oldName: string, newName: string): void {
+    try {
+      const next = renameIdentity(oldName, newName);
+      this.refreshIdentities();
+      if (this.state.config.defaultIdentity === oldName) this.setConfig({ defaultIdentity: next });
+      this.notify(`Renamed identity "${oldName}" to "${next}"`);
+    } catch (err) {
+      this.notify(`Can't rename identity: ${(err as Error).message}`, "error");
+    }
+  }
+
+  deleteIdentityProfile(name: string): void {
+    deleteIdentity(name);
+    this.refreshIdentities();
+    if (this.state.config.defaultIdentity === name) this.setConfig({ defaultIdentity: "default" });
+    this.notify(`Deleted identity "${name}"`);
   }
 
   /** The connect request behind a session, for "Add to bookmarks". */
@@ -773,6 +890,17 @@ export class Controller {
     this.voice.mode = config.talkMode;
     this.voice.threshold = config.vadThreshold;
     this.voice.hangoverMs = config.vadHangoverMs;
+    this.voice.autoVolume = config.autoVolume;
+    this.voice.autoVolumeTarget = config.autoVolumeTarget;
+    this.voice.autoVolumeMaxGain = config.autoVolumeMaxGain;
+    this.voice.inputGain = config.inputGain;
+    this.voice.autoGate = config.autoGate;
+    this.voice.autoGateMargin = config.autoGateMargin;
+    this.voice.noiseGate = config.noiseGate;
+    this.voice.echoCancellation = config.echoCancellation;
+    this.voice.echoReduction = config.echoReduction;
+    this.voice.echoReductionDb = config.echoReductionDb;
+    this.voice.noiseSuppression = config.noiseSuppression;
     this.store.setState({ config });
     if (this.options.persist !== false) {
       try {
