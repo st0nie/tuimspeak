@@ -57,7 +57,7 @@ export class GuiBridge {
 
       if (state.dialog !== prevDialog) {
         prevDialog = state.dialog;
-        if (state.dialog?.kind === "channelPassword") {
+        if (state.dialog?.kind === "channelPassword" || state.dialog?.kind === "serverPassword") {
           this.emit({ type: "dialog", dialog: state.dialog });
         }
       }
@@ -242,14 +242,15 @@ export class GuiBridge {
           const label = String(args.label ?? "").trim() || undefined;
 
           if (args.saveBookmark) {
+            const storePw = args.savePassword !== false;
             const bm: Bookmark = {
               name: String(args.bookmarkName ?? "").trim() || label || parsed.address,
               address: parsed.address,
               nickname: nickname === controller.state.config.nickname ? undefined : nickname,
               defaultChannel,
               identity: identityName === "default" ? undefined : identityName,
-              serverPassword: args.savePassword ? serverPassword : undefined,
-              channelPassword: args.savePassword && channelPassword ? channelPassword : undefined,
+              serverPassword: storePw ? serverPassword : undefined,
+              channelPassword: storePw && channelPassword ? channelPassword : undefined,
               privilegeKey: privilegeKey || undefined,
               serverType: serverType && serverType !== "auto" ? serverType : undefined,
               autoConnect: Boolean(args.autoConnect) || undefined,
@@ -308,20 +309,35 @@ export class GuiBridge {
           const req = controller.requestOf(sess.id);
           if (!req) return;
           const s = sess.store.getState();
-          controller.saveBookmark({
-            name: s.server?.serverName || req.address,
-            address: req.address,
-            nickname: req.nickname,
-            defaultChannel: req.defaultChannel,
-            identity: req.identityName,
-            serverType: req.serverType,
-          });
-          controller.notify(`Bookmarked ${s.server?.serverName || req.address}`);
+          const existingIdx = controller.state.bookmarks.findIndex((b) => b.address === req.address);
+          const existing = existingIdx >= 0 ? controller.state.bookmarks[existingIdx] : undefined;
+          controller.saveBookmark(
+            {
+              name: s.server?.serverName || existing?.name || req.address,
+              address: req.address,
+              nickname: req.nickname,
+              defaultChannel: req.defaultChannel ?? existing?.defaultChannel,
+              identity: req.identityName ?? existing?.identity,
+              serverPassword: req.serverPassword ?? existing?.serverPassword,
+              channelPassword: req.channelPassword ?? existing?.channelPassword,
+              privilegeKey: req.privilegeKey ?? existing?.privilegeKey,
+              serverType: req.serverType ?? existing?.serverType,
+              autoConnect: existing?.autoConnect,
+            },
+            existingIdx >= 0 ? existingIdx : undefined,
+          );
+          controller.notify(existingIdx >= 0 ? `Updated bookmark ${s.server?.serverName || req.address}` : `Bookmarked ${s.server?.serverName || req.address}`);
           return;
         }
 
         case "reconnect":
-          if (typeof args.sessionId === "string") controller.reconnect(args.sessionId);
+          if (typeof args.sessionId === "string") {
+            controller.reconnect(
+              args.sessionId,
+              typeof args.serverPassword === "string" ? args.serverPassword : undefined,
+              args.saveToBookmark !== false,
+            );
+          }
           return;
 
         case "closeSession":

@@ -23,6 +23,7 @@ export type ModalSpec =
   | { kind: "help" }
   | { kind: "away" }
   | { kind: "channelPassword"; sessionId: string; channelId: number; name: string; moveClientId?: number }
+  | { kind: "serverPassword"; sessionId: string; address: string }
   | { kind: "volume"; sessionId: string; clientId: number }
   | { kind: "kick"; sessionId: string; clientId: number; from: "channel" | "server" }
   | { kind: "ban"; sessionId: string; clientId: number }
@@ -153,6 +154,10 @@ export function renderModal(
     case "channelPassword":
       modalEl.classList.add("narrow");
       renderChannelPasswordModal(modalEl, modal, cb);
+      return;
+    case "serverPassword":
+      modalEl.classList.add("narrow");
+      renderServerPasswordModal(modalEl, modal, state, cb);
       return;
     case "volume":
       modalEl.classList.add("narrow");
@@ -1215,6 +1220,40 @@ function renderAwayModal(el: HTMLElement, state: AppViewState, cb: DialogCallbac
     cb.send("setAway", { message: msg });
     cb.closeModal();
   });
+}
+
+function renderServerPasswordModal(
+  el: HTMLElement,
+  modal: Extract<ModalSpec, { kind: "serverPassword" }>,
+  state: AppViewState,
+  cb: DialogCallbacks,
+): void {
+  const hasBookmark = state.bookmarks.some((b) => b.address === modal.address);
+  el.innerHTML = `
+    ${headerHtml("Server Password Required")}
+    <form class="modal-body" id="srv-pw-form">
+      <div class="hint-text">Enter the server password for <strong>${esc(modal.address)}</strong>.</div>
+      <div class="form-row">
+        <label class="form-label">Server Password</label>
+        <input class="input" type="password" name="pw" required autofocus />
+      </div>
+      ${hasBookmark ? `<label class="check-row"><input type="checkbox" name="save" checked /> Save password to bookmark</label>` : ""}
+    </form>
+    <div class="modal-footer">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" form="srv-pw-form" class="btn primary">Connect</button>
+    </div>
+  `;
+  wireClose(el, cb);
+  el.querySelector<HTMLFormElement>("#srv-pw-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget as HTMLFormElement);
+    const pw = String(fd.get("pw") ?? "");
+    const save = hasBookmark ? fd.get("save") === "on" : false;
+    cb.send("reconnect", { sessionId: modal.sessionId, serverPassword: pw, saveToBookmark: save });
+    cb.closeModal();
+  });
+  el.querySelector<HTMLInputElement>('input[name="pw"]')?.focus();
 }
 
 function renderChannelPasswordModal(

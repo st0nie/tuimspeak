@@ -47,6 +47,7 @@ export type Dialog =
   | { kind: "prompt"; title: string; label: string; initial?: string; mask?: boolean; submitLabel: string; onSubmit: (value: string) => void }
   | { kind: "away" }
   | { kind: "channelPassword"; sessionId: string; channelId: number; name: string; moveClientId?: number }
+  | { kind: "serverPassword"; sessionId: string; address: string }
   | { kind: "volume"; sessionId: string; clientId: number }
   | { kind: "kick"; sessionId: string; clientId: number; from: "channel" | "server" }
   | { kind: "ban"; sessionId: string; clientId: number }
@@ -379,11 +380,21 @@ export class Controller {
     return session;
   }
 
-  /** Starts a fresh connector for a session that ended (§9.1). */
-  reconnect(id: string): void {
+  /** Starts a fresh connector for a session that ended (§9.1), optionally with an updated server password. */
+  reconnect(id: string, serverPassword?: string, saveToBookmark = false): void {
     const session = this.sessions.get(id);
     const extras = this.extras.get(id);
     if (!session || !extras) return;
+    if (serverPassword !== undefined) {
+      extras.request = { ...extras.request, serverPassword };
+      if (saveToBookmark) {
+        const bmIndex = this.state.bookmarks.findIndex((b) => b.address === extras.request.address);
+        if (bmIndex >= 0) {
+          const existing = this.state.bookmarks[bmIndex]!;
+          this.saveBookmark({ ...existing, serverPassword: serverPassword || undefined }, bmIndex);
+        }
+      }
+    }
     const connector = this.createConnector(extras.request);
     if (!connector) return;
     extras.appliedVolumes.clear();
@@ -431,6 +442,12 @@ export class Controller {
       case "channelPasswordRequired": {
         const name = state.snapshot?.channels.find((c) => c.id === event.channelId)?.name ?? "";
         this.openDialog({ kind: "channelPassword", sessionId: session.id, channelId: event.channelId, name });
+        break;
+      }
+      case "error": {
+        if (/ServerInvalidPassword|invalid\s+server\s+password/i.test(event.message)) {
+          this.openDialog({ kind: "serverPassword", sessionId: session.id, address: state.address });
+        }
         break;
       }
       case "serverLog": {
