@@ -181,11 +181,8 @@ export class Controller {
       talking: false,
       level: 0,
       voice: {
-        rawLevel: 0,
         level: 0,
         peak: 0,
-        gain: 1,
-        noiseFloor: 0.003,
         effectiveThreshold: options.config.vadThreshold,
         gateOpen: false,
         talking: false,
@@ -203,16 +200,10 @@ export class Controller {
       threshold: options.config.vadThreshold,
       hangoverMs: options.config.vadHangoverMs,
       autoVolume: options.config.autoVolume,
-      autoVolumeTarget: options.config.autoVolumeTarget,
-      autoVolumeMaxGain: options.config.autoVolumeMaxGain,
       inputGain: options.config.inputGain,
-      autoGate: options.config.autoGate,
-      autoGateMargin: options.config.autoGateMargin,
       noiseGate: options.config.noiseGate,
-      echoCancellation: options.config.echoCancellation,
       echoReduction: options.config.echoReduction,
       echoReductionDb: options.config.echoReductionDb,
-      noiseSuppression: options.config.noiseSuppression,
       send: (frame) => {
         // Never transmit to a live server while in local Mic Calibration test mode.
         if (!this.state.micTesting) this.activeSession()?.sendAudio(frame);
@@ -267,11 +258,9 @@ export class Controller {
           this.syncCapture();
           break;
         case "captureStarted":
-          this.voice.hardwareAec = event.aec === "apple-vpio";
           this.store.setState((s) => ({ audio: { ...s.audio, input: event.name, aec: event.aec } }));
           break;
         case "captureStopped":
-          this.voice.hardwareAec = false;
           this.store.setState((s) => ({ audio: { ...s.audio, aec: undefined } }));
           break;
         case "silentInput":
@@ -291,7 +280,7 @@ export class Controller {
       this.store.setState((s) => ({ audio: { ...s.audio, state: "error", message: s.audio.message || "Audio helper exited" } }));
     });
     audio.start();
-    audio.setProcessing(this.state.config.echoCancellation, false);
+    audio.setProcessing(this.state.config.echoCancellation, this.state.config.autoVolume);
     audio.open(this.state.config.inputDevice, this.state.config.outputDevice);
     audio.listDevices();
   }
@@ -319,7 +308,7 @@ export class Controller {
     if (!want) {
       this.store.setState((s) => ({
         level: 0,
-        voice: { ...s.voice, rawLevel: 0, level: 0, peak: 0, gateOpen: false, talking: false },
+        voice: { ...s.voice, level: 0, peak: 0, gateOpen: false, talking: false },
       }));
     }
   }
@@ -913,20 +902,14 @@ export class Controller {
     this.voice.threshold = config.vadThreshold;
     this.voice.hangoverMs = config.vadHangoverMs;
     this.voice.autoVolume = config.autoVolume;
-    this.voice.autoVolumeTarget = config.autoVolumeTarget;
-    this.voice.autoVolumeMaxGain = config.autoVolumeMaxGain;
     this.voice.inputGain = config.inputGain;
-    this.voice.autoGate = config.autoGate;
-    this.voice.autoGateMargin = config.autoGateMargin;
     this.voice.noiseGate = config.noiseGate;
-    this.voice.echoCancellation = config.echoCancellation;
     this.voice.echoReduction = config.echoReduction;
     this.voice.echoReductionDb = config.echoReductionDb;
-    this.voice.noiseSuppression = config.noiseSuppression;
-    if (patch.echoCancellation !== undefined) {
-      this.audio?.setProcessing(config.echoCancellation, false);
+    if (patch.echoCancellation !== undefined || patch.autoVolume !== undefined) {
+      this.audio?.setProcessing(config.echoCancellation, config.autoVolume);
     }
-    this.store.setState({ config });
+    this.store.setState({ config, voice: this.voice.telemetry() });
     if (this.options.persist !== false) {
       try {
         saveConfig(config);

@@ -1,27 +1,25 @@
 # TuimSpeak
 
-A native macOS TeamSpeak 3 / TeamSpeak 6 / TeaSpeak client powered by **Ultralight 2.0**, with frosted-glass macOS window chrome, Auto Volume (AGC), live dBFS level metering, adaptive Noise Gate, and full TeamSpeak identity & server login management.
+A native **macOS** TeamSpeak 3 / TeamSpeak 6 / TeaSpeak client powered by **Ultralight 2.0**, Apple CoreAudio **VoiceProcessingIO**, native macOS menu bar & status-bar tray integration, and classic TeamSpeak 3 3-pane UX.
 
-It talks to servers through `ts-connector` from [WebSpeak3](https://github.com/WebSpeak3/webspeak3) (built on [tsclientlib](https://github.com/ReSpeak/tsclientlib)) and drives your microphone and speakers through `tuim-audio` (CoreAudio).
+It talks to servers through `ts-connector` from [WebSpeak3](https://github.com/WebSpeak3/webspeak3) (built on [tsclientlib](https://github.com/ReSpeak/tsclientlib)) and drives your microphone and speakers through `tuim-audio` (macOS CoreAudio).
 
 ## Features
 
-- **Native macOS GUI (Ultralight 2.0)**: `WindowFlags::CustomChrome`, native `BackdropMaterial::Window` vibrancy, integrated traffic-light window controls, automatic Light/Dark theme sync, native `NSOpenPanel` / `NSSavePanel`, `NSPasteboard`, Finder reveal, and proactive `AVFoundation` microphone permission.
-- **Voice Processing — Auto Volume, Level & Noise Gate**:
-  - **Auto Volume (AGC)**: frame-derived smooth attack/release gain control with per-sample gain ramping (zero zipper noise), soft tanh limiter, frozen gain while gated, and configurable target level & max boost.
-  - **Live Level Meter**: real-time raw input RMS, post-AGC output dBFS, ambient noise-floor band, live AGC gain badge, and interactive threshold bar in both the voice dock and Settings calibration panel.
-  - **Noise Gate & VAD**: manual or adaptive rolling-percentile Auto Gate with 80 Hz high-pass detector, 4.4 dB hysteresis, configurable hangover, optional gate during PTT/Toggle, and local-only **Mic Test** calibration mode (never transmits while calibrating).
-  - **Per-user Volume & Whisper**: 0–200% per-UID volume slider, local mute, whisper lists (hold or click-lock), and incoming whisper allow/block lists.
-- **Full TeamSpeak Login & Identity Management**:
-  - Connect via `host[:port]` or `ts3server://` link, nickname, server password, channel password, default channel, privilege key/token, and server type (`auto` / `teamspeak` / `teaspeak`).
-  - Saved bookmarks with optional password storage and auto-connect on launch.
-  - Multi-profile **Identity Manager** (`~/.config/tuimspeak/identities/*.ini`): create, switch default, rename, delete, and import/export `.ini` files via native macOS file dialogs.
-  - ServerQuery admin login, multiple simultaneous server tabs.
-- **Complete Client & Moderation Suite**:
-  - Filterable channel tree with drag-and-drop client moving and right-click context menus.
-  - Server, channel, and private chat tabs with BBCode rendering, clickable links, poke banners, and macOS notifications.
-  - Kick, ban, ban list, complaints, server & channel groups, offline messages, server settings, and channel file browser (upload/download via native macOS panels).
-  - `--demo` mode with a simulated server.
+- **Authentic macOS App Experience**:
+  - Custom macOS squircle `.icns` app icon (`AppIcon.svg` → `AppIcon.icns`).
+  - Full native macOS top-left menu bar (`TuimSpeak`, `Connections`, `Bookmarks`, `Self`, `Edit`, `Window`, `Help`).
+  - Native top-right menu bar tray icon (`NSStatusItem`) with live mute checkmarks and quick show/hide.
+  - Full Dock minimize (`⌘M` / yellow traffic light) and hide-to-background (`⌘W` / red traffic light) that keeps active voice channels connected, with instant restore when clicking the Dock or tray icon.
+  - Native `NSOpenPanel` / `NSSavePanel`, `NSPasteboard`, Finder reveal, automatic Light/Dark theme sync, and `AVFoundation` microphone permission.
+- **Apple CoreAudio Voice Processing**:
+  - Full-duplex `kAudioUnitSubType_VoiceProcessingIO` providing Apple's hardware acoustic echo cancellation, background noise suppression, beamforming, and hardware AGC (`Automatic Volume Control`).
+  - Simple, predictable manual VAD threshold gate with hysteresis, release hangover, optional Echo Reduction (ducking incoming playback while talking), optional Push-To-Talk noise gate, and local-only **Begin Test** mic calibration.
+  - Per-user 0–200% volume sliders, local mute, whisper lists (hold or click-lock), and incoming whisper allow/block rules.
+- **Full TeamSpeak 3 Workflow**:
+  - Connect dialog (`host[:port]` or `ts3server://`), server/channel passwords, privilege keys, multi-server tabs, Master-Detail Bookmarks Manager, and Master-Detail Identities Manager (`.ini` import/export).
+  - Classic TeamSpeak 3 3-pane workspace: channel tree, vertical inspector table, and full-width chat/server log with BBCode links.
+  - Moderation & server tools: kick, ban, ban list, complaints, server/channel groups, offline messages, ServerQuery login, and channel file browser.
 
 ## Building from Source (macOS Apple Silicon)
 
@@ -30,8 +28,8 @@ Prerequisites: Xcode Command Line Tools, CMake ≥ 3.20, Rust (`rustup`), Bun, a
 ```sh
 git submodule update --init --recursive
 bun install
-bun run build:native      # builds ts-connector and tuim-audio
-bun run build             # builds frontend, Ultralight host, standalone backend, and dist/TuimSpeak.app
+bun run build:native      # builds ts-connector and tuim-audio (macOS CoreAudio + VPIO)
+bun run build             # builds icon, frontend, Ultralight host, backend, and dist/TuimSpeak.app
 ```
 
 ## Running
@@ -42,9 +40,6 @@ open dist/TuimSpeak.app
 
 # Launch in demo mode (no server needed)
 dist/TuimSpeak.app/Contents/MacOS/TuimSpeak --demo
-
-# Development mode (rebuilds UI + incremental CMake build)
-bun run dev:demo
 ```
 
 ## Testing

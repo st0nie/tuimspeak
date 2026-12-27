@@ -6,9 +6,7 @@ import { paths } from "./config/paths.ts";
 import { VERSION } from "./version.ts";
 
 /**
- * Release checks and self-update (architecture §12.2, §12.4). The install
- * scripts (install.sh, install.ps1) lay out the same version directories and
- * launcher, so either can take over from the other.
+ * macOS release checks and self-update.
  */
 
 export const REPO = process.env.TUIMSPEAK_REPO || "st0nie/tuimspeak";
@@ -20,20 +18,14 @@ export interface Release {
   assets: { name: string; url: string }[];
 }
 
-export type Platform = "linux-x64" | "linux-arm64" | "darwin-arm64" | "windows-x64";
+export type Platform = "darwin-arm64";
 
 export function currentPlatform(platform: string = process.platform, arch: string = process.arch): Platform | null {
-  const cpu = arch === "arm64" ? "arm64" : arch === "x64" ? "x64" : null;
-  if (!cpu) return null;
-  if (platform === "linux") return `linux-${cpu}`;
-  // No Intel Mac builds (§12.1).
-  if (platform === "darwin") return cpu === "arm64" ? "darwin-arm64" : null;
-  if (platform === "win32" && cpu === "x64") return "windows-x64";
-  return null;
+  return platform === "darwin" && arch === "arm64" ? "darwin-arm64" : null;
 }
 
 export function assetName(platform: Platform): string {
-  return `tuimspeak-${platform}${platform.startsWith("windows") ? ".zip" : ".tar.gz"}`;
+  return `tuimspeak-${platform}.tar.gz`;
 }
 
 /** Compares x.y.z versions; a pre-release (`1.2.0-rc.1`) sorts before its release. */
@@ -54,7 +46,7 @@ export function compareVersions(a: string, b: string): number {
   return x.pre < y.pre ? -1 : 1;
 }
 
-/** The version directory the running executable lives in, if the install scripts put it there. */
+/** The version directory the running executable lives in, if install.sh put it there. */
 export function managedVersionDir(execPath: string = process.execPath, versionsDir: string = paths.versionsDir): string | null {
   const dir = dirname(resolve(execPath));
   return resolve(dirname(dir)) === resolve(versionsDir) ? dir : null;
@@ -87,15 +79,11 @@ export function parseChecksum(text: string): string {
   return hash;
 }
 
-/** Points the launcher at a version's executable, atomically (§12.2). */
-export function switchLauncher(versionDir: string, launcher: string = paths.launcher, platform: string = process.platform): void {
+/** Points the launcher symlink at a version's executable, atomically. */
+export function switchLauncher(versionDir: string, launcher: string = paths.launcher): void {
   mkdirSync(dirname(launcher), { recursive: true });
   const tmp = `${launcher}.tmp-${randomBytes(4).toString("hex")}`;
-  if (platform === "win32") {
-    writeFileSync(tmp, `@echo off\r\n"${join(versionDir, "tuimspeak.exe")}" %*\r\n`);
-  } else {
-    symlinkSync(join(versionDir, "tuimspeak"), tmp);
-  }
+  symlinkSync(join(versionDir, "tuimspeak"), tmp);
   try {
     renameSync(tmp, launcher);
   } catch (err) {
@@ -108,7 +96,7 @@ export function switchLauncher(versionDir: string, launcher: string = paths.laun
   }
 }
 
-/** Removes every version directory except the ones to keep. Errors (a version still running on Windows) are skipped. */
+/** Removes every version directory except the ones to keep. */
 export function pruneVersions(keep: string[], versionsDir: string = paths.versionsDir): void {
   if (!existsSync(versionsDir)) return;
   const kept = new Set(keep.map((d) => resolve(d)));
@@ -159,16 +147,15 @@ export async function installRelease(release: Release, options: InstallOptions =
     const file = join(work, name);
     writeFileSync(file, archive);
     progress("Unpacking...");
-    const args = name.endsWith(".zip") ? ["-xf", file, "-C", work] : ["-xzf", file, "-C", work];
-    const tar = spawnSync("tar", args, { stdio: "pipe" });
+    const tar = spawnSync("tar", ["-xzf", file, "-C", work], { stdio: "pipe" });
     if (tar.status !== 0) throw new Error(`tar failed: ${tar.stderr?.toString().trim() || tar.error?.message || tar.status}`);
     const unpacked = join(work, `tuimspeak-${platform}`);
-    const exe = join(unpacked, platform.startsWith("windows") ? "tuimspeak.exe" : "tuimspeak");
+    const exe = join(unpacked, "tuimspeak");
     if (!existsSync(exe)) throw new Error("the archive does not contain tuimspeak");
     const target = join(versionsDir, release.version);
     rmSync(target, { recursive: true, force: true });
     renameSync(unpacked, target);
-    switchLauncher(target, options.launcher, platform.startsWith("windows") ? "win32" : "posix");
+    switchLauncher(target, options.launcher);
     pruneVersions([target, ...(options.keep ?? [])], versionsDir);
     progress(`Installed ${release.version}`);
     return target;
@@ -205,8 +192,8 @@ export type UpdateOutcome =
   | { kind: "installed"; version: string };
 
 /**
- * The startup check (§12.4): at most once a day; installs in the background
- * when this copy was installed by a script and autoUpdate is on.
+ * The startup check: at most once a day; installs in the background
+ * when this copy was installed by install.sh and autoUpdate is on.
  */
 export async function startupUpdateCheck(autoUpdate: boolean, now = Date.now()): Promise<UpdateOutcome> {
   if (process.env.TUIMSPEAK_NO_UPDATE === "1") return { kind: "skipped" };
@@ -221,7 +208,7 @@ export async function startupUpdateCheck(autoUpdate: boolean, now = Date.now()):
   return { kind: "installed", version: release.version };
 }
 
-/** `tuimspeak update` (§12.4). */
+/** `tuimspeak update`. */
 export async function updateCommand(out: (line: string) => void): Promise<number> {
   out(`tuimspeak ${VERSION}, checking ${REPO}...`);
   let release: Release;
@@ -237,8 +224,8 @@ export async function updateCommand(out: (line: string) => void): Promise<number
   }
   const running = managedVersionDir();
   if (!running) {
-    out(`Version ${release.version} is available. This copy was not installed by the install script, so update it the way you installed it:`);
-    out(process.platform === "win32" ? `  irm https://raw.githubusercontent.com/${REPO}/main/install.ps1 | iex` : `  curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | sh`);
+    out(`Version ${release.version} is available. Update with:`);
+    out(`  curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | sh`);
     return 0;
   }
   try {

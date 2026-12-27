@@ -21,28 +21,18 @@ export interface Config {
   /** Linear RMS (0..1) at which voice activation / noise gate opens. */
   vadThreshold: number;
   vadHangoverMs: number;
-  /** Automatic Gain Control (Auto Volume). */
+  /** Enable Apple VoiceProcessingIO hardware AGC (Auto Volume). */
   autoVolume: boolean;
-  /** AGC target RMS level (0.05..0.5). */
-  autoVolumeTarget: number;
-  /** AGC maximum gain boost multiplier (1.0..10.0). */
-  autoVolumeMaxGain: number;
   /** Manual microphone gain multiplier when autoVolume is off (0.1..4.0). */
   inputGain: number;
-  /** Automatically adapt gate threshold above ambient noise floor. */
-  autoGate: boolean;
-  /** Multiplier above ambient noise floor when autoGate is on (1.3..6.0). */
-  autoGateMargin: number;
   /** Apply noise gate even during PTT / Toggle talk modes. */
   noiseGate: boolean;
-  /** Acoustic echo cancellation (cancels speaker audio picked up by mic). */
+  /** Apple Voice Processing (hardware echo cancellation + background noise reduction). */
   echoCancellation: boolean;
   /** TeamSpeak-style echo reduction (lowers incoming playback while talking). */
   echoReduction: boolean;
   /** Playback reduction in dB while talking (default 10 dB). */
   echoReductionDb: number;
-  /** Suppress steady background room/fan noise. */
-  noiseSuppression: boolean;
   /** Default identity profile name in identities/<name>.ini. */
   defaultIdentity: string;
   /** Appearance theme (auto follows macOS dark/light mode). */
@@ -93,16 +83,11 @@ export const DEFAULT_CONFIG: Config = {
   vadThreshold: 0.02,
   vadHangoverMs: 300,
   autoVolume: true,
-  autoVolumeTarget: 0.16,
-  autoVolumeMaxGain: 4.0,
   inputGain: 1.0,
-  autoGate: false,
-  autoGateMargin: 2.5,
   noiseGate: false,
   echoCancellation: true,
   echoReduction: false,
   echoReductionDb: 10,
-  noiseSuppression: true,
   defaultIdentity: "default",
   theme: "auto",
   inputDevice: "default",
@@ -142,16 +127,11 @@ export function normalizeConfig(raw: Partial<Config>): Config {
     vadThreshold: clamp(c.vadThreshold, 0.001, 1, DEFAULT_CONFIG.vadThreshold),
     vadHangoverMs: clamp(c.vadHangoverMs, 0, 5000, DEFAULT_CONFIG.vadHangoverMs),
     autoVolume: typeof c.autoVolume === "boolean" ? c.autoVolume : DEFAULT_CONFIG.autoVolume,
-    autoVolumeTarget: clamp(c.autoVolumeTarget, 0.04, 0.5, DEFAULT_CONFIG.autoVolumeTarget),
-    autoVolumeMaxGain: clamp(c.autoVolumeMaxGain, 1.0, 10.0, DEFAULT_CONFIG.autoVolumeMaxGain),
     inputGain: clamp(c.inputGain, 0.1, 4.0, DEFAULT_CONFIG.inputGain),
-    autoGate: typeof c.autoGate === "boolean" ? c.autoGate : DEFAULT_CONFIG.autoGate,
-    autoGateMargin: clamp(c.autoGateMargin, 1.2, 6.0, DEFAULT_CONFIG.autoGateMargin),
     noiseGate: typeof c.noiseGate === "boolean" ? c.noiseGate : DEFAULT_CONFIG.noiseGate,
     echoCancellation: typeof c.echoCancellation === "boolean" ? c.echoCancellation : DEFAULT_CONFIG.echoCancellation,
     echoReduction: typeof c.echoReduction === "boolean" ? c.echoReduction : DEFAULT_CONFIG.echoReduction,
     echoReductionDb: Math.round(clamp(c.echoReductionDb, 3, 24, DEFAULT_CONFIG.echoReductionDb)),
-    noiseSuppression: typeof c.noiseSuppression === "boolean" ? c.noiseSuppression : DEFAULT_CONFIG.noiseSuppression,
     defaultIdentity: typeof c.defaultIdentity === "string" && c.defaultIdentity.trim() ? sanitizeIdentityName(c.defaultIdentity) : "default",
     theme: oneOf(c.theme, ["auto", "dark", "light"], "auto"),
     wheelLines: Math.round(clamp(c.wheelLines, 1, 50, DEFAULT_CONFIG.wheelLines)),

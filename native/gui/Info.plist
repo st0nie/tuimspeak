@@ -14,6 +14,8 @@
   <string>TuimSpeak</string>
   <key>CFBundleDisplayName</key>
   <string>TuimSpeak</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -25,7 +27,7 @@
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>TuimSpeak needs microphone access for TeamSpeak voice transmission, live level metering, auto volume (AGC), and noise gate calibration.</string>
+  <string>TuimSpeak needs microphone access for TeamSpeak voice chat and Apple Voice Processing.</string>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
 </dict>

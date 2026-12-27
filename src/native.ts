@@ -3,8 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * Locates the native helper binaries: explicit env var, then next to the
- * executable (release archives), then the development build output.
+ * Locates the native macOS helper binaries: explicit env var, then next to the
+ * executable (inside TuimSpeak.app/Contents/MacOS), then the dev Cargo output.
  */
 function locate(envVar: string, name: string): string | undefined {
   const fromEnv = process.env[envVar];
@@ -16,6 +16,5 @@ function locate(envVar: string, name: string): string | undefined {
   return candidates.find((p) => existsSync(p));
 }
 
-const exe = process.platform === "win32" ? ".exe" : "";
-export const connectorBinary = () => locate("TUIMSPEAK_CONNECTOR_BIN", `ts-connector${exe}`);
-export const audioBinary = () => locate("TUIMSPEAK_AUDIO_BIN", `tuim-audio${exe}`);
+export const connectorBinary = () => locate("TUIMSPEAK_CONNECTOR_BIN", "ts-connector");
+export const audioBinary = () => locate("TUIMSPEAK_AUDIO_BIN", "tuim-audio");

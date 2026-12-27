@@ -12,7 +12,6 @@
 mod frame;
 mod playback;
 mod resample;
-#[cfg(target_os = "macos")]
 mod vpio_mac;
 
 use std::io::{self, BufReader, BufWriter};
@@ -112,7 +111,6 @@ struct App {
     output_device: Option<String>,
     output: Option<Output>,
     capture: Option<Capture>,
-    #[cfg(target_os = "macos")]
     vpio: Option<vpio_mac::VpioDuplex>,
     aec_enabled: bool,
     hw_agc: bool,
@@ -148,7 +146,6 @@ fn main() {
         output_device: None,
         output: None,
         capture: None,
-        #[cfg(target_os = "macos")]
         vpio: None,
         aec_enabled: true,
         hw_agc: false,
@@ -340,7 +337,6 @@ impl App {
                 let aec_changed = self.aec_enabled != aec;
                 self.aec_enabled = aec;
                 self.hw_agc = agc;
-                #[cfg(target_os = "macos")]
                 if let Some(vpio) = self.vpio.as_ref() {
                     vpio.set_processing(aec, agc);
                 } else if aec_changed && aec && self.is_capturing() {
@@ -348,23 +344,17 @@ impl App {
                     self.stop_capture_internal();
                     let _ = self.start_capture();
                 }
-                let _ = aec_changed;
             }
         }
         Ok(())
     }
 
     fn is_capturing(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        if self.vpio.is_some() {
-            return true;
-        }
-        self.capture.is_some()
+        self.vpio.is_some() || self.capture.is_some()
     }
 
     /// Stops active capture; if VPIO was handling duplex I/O, restores cpal output-only stream.
     fn stop_capture_internal(&mut self) -> bool {
-        #[cfg(target_os = "macos")]
         if self.vpio.take().is_some() {
             if let Ok(dev) = self.find_device(self.output_device.as_deref(), false) {
                 if let Ok(out) = self.open_output(&dev) {
@@ -376,7 +366,6 @@ impl App {
         self.capture.take().is_some()
     }
 
-    #[cfg(target_os = "macos")]
     fn should_use_vpio(&self) -> bool {
         if !self.aec_enabled {
             return false;
@@ -493,7 +482,6 @@ impl App {
         if payload.len() != PLAYBACK_FRAME_BYTES {
             return;
         }
-        #[cfg(target_os = "macos")]
         if let Some(vpio) = self.vpio.as_mut() {
             if !vpio.play_s16(payload) {
                 self.stats.overflows.fetch_add(1, Ordering::Relaxed);
@@ -514,7 +502,6 @@ impl App {
         if !payload.len().is_multiple_of(4) {
             return;
         }
-        #[cfg(target_os = "macos")]
         if let Some(vpio) = self.vpio.as_mut() {
             vpio.effect_s16(payload);
             return;
@@ -528,7 +515,6 @@ impl App {
     }
 
     fn start_capture(&mut self) -> anyhow::Result<()> {
-        #[cfg(target_os = "macos")]
         if self.should_use_vpio() {
             // Release cpal output while VPIO owns synchronized duplex I/O for Apple hardware AEC.
             let prev_out = self.output.take();

@@ -63,6 +63,14 @@ std::string ExtractThemeEvent(const std::string& line) {
   return {};
 }
 
+void SyncTrayFromStateLine(const std::string& line) {
+  if (line.find(R"("type":"state")") == std::string::npos) return;
+  bool micMuted = line.find(R"("micMuted":true)") != std::string::npos;
+  bool speakerMuted = line.find(R"("speakerMuted":true)") != std::string::npos;
+  bool connected = line.find(R"("status":"connected")") != std::string::npos;
+  tuim::UpdateMacTrayState(micMuted, speakerMuted, connected);
+}
+
 }  // namespace
 
 class TuimSpeakApp : public WindowListener {
@@ -75,6 +83,7 @@ class TuimSpeakApp : public WindowListener {
   tuim::BackendProcess backend_;
   std::vector<std::string> args_;
   bool dom_ready_ = false;
+  bool quitting_ = false;
   std::string current_theme_ = "auto";
   std::string active_hold_key_;
 
@@ -94,6 +103,7 @@ class TuimSpeakApp : public WindowListener {
         false,
         WindowFlags::CustomChrome | WindowFlags::Resizable | WindowFlags::Maximizable | WindowFlags::Hidden);
     window_->SetTitle("TuimSpeak");
+    window_->SetWindowButtons(WindowButtons::All);
     window_->MoveToCenter();
     window_->set_listener(this);
     window_->SetBackdrop(BackdropMaterial::Window);
@@ -103,6 +113,20 @@ class TuimSpeakApp : public WindowListener {
     panel_ = window_->AddPanel({}, viewConfig);
 
     BindNativeAPI();
+
+    // Install native macOS top-left menu bar, menu bar tray icon, Dock reopen & minimize/hide support
+    tuim::SetupMacAppIntegration(
+        window_->native_handle(),
+        tuim::MacAppCallbacks{
+            .onShortcut = [this](std::string action) {
+              app_->PostTask([this, action = std::move(action)]() { api_.Emit("shortcut", action); });
+            },
+            .onToggleMic = [this]() { backend_.Send(R"({"cmd":"toggleMic","args":{}})"); },
+            .onToggleSpeaker = [this]() { backend_.Send(R"({"cmd":"toggleSpeaker","args":{}})"); },
+            .onQuit = [this]() {
+              app_->PostTask([this]() { QuitCleanly(); });
+            },
+        });
 
     dom_triggers_.OnDOMReady([this](dom::Document doc) {
       root_elem_ = doc.documentElement();
@@ -134,6 +158,7 @@ class TuimSpeakApp : public WindowListener {
           if (!theme.empty()) {
             app_->PostTask([this, theme]() { ApplyTheme(theme); });
           }
+          SyncTrayFromStateLine(line);
           api_.Emit("backend", line);
         },
         [](std::string errLine) {
@@ -144,10 +169,19 @@ class TuimSpeakApp : public WindowListener {
   }
 
   ~TuimSpeakApp() override {
+    tuim::TeardownMacAppIntegration();
     backend_.Stop();
     if (panel_ && panel_->view()) {
       dom_triggers_.DetachFrom(panel_->view().get());
     }
+  }
+
+  void QuitCleanly() {
+    if (quitting_) return;
+    quitting_ = true;
+    tuim::TeardownMacAppIntegration();
+    backend_.Stop();
+    app_->Quit();
   }
 
   void BindNativeAPI() {
@@ -231,10 +265,7 @@ class TuimSpeakApp : public WindowListener {
         js::Param("title"),
         js::Param("message"));
 
-    api_.Bind("quit", [this]() {
-      backend_.Stop();
-      app_->Quit();
-    });
+    api_.Bind("quit", [this]() { QuitCleanly(); });
   }
 
   void ApplyPlatformChrome() {
@@ -265,31 +296,6 @@ class TuimSpeakApp : public WindowListener {
 
   bool OnKeyEvent(Window* /*window*/, const KeyEvent& evt) override {
     if (evt.is_auto_repeat) return true;
-
-    // Handle native macOS Cmd+, (Settings), Cmd+S/Cmd+N (Connect), Cmd+B (Bookmarks), Cmd+I (Identities), Cmd+Q (Quit)
-    if (evt.type == KeyEvent::kType_RawKeyDown && (evt.modifiers & KeyEvent::kMod_MetaKey)) {
-      if (evt.virtual_key_code == 0xBC) {  // ','
-        api_.Emit("shortcut", "settings");
-        return false;
-      }
-      if (evt.virtual_key_code == 0x4E || evt.virtual_key_code == 0x53) {  // 'N' or 'S' (TS3 Connect)
-        api_.Emit("shortcut", "connect");
-        return false;
-      }
-      if (evt.virtual_key_code == 0x42) {  // 'B' (TS3 Bookmarks)
-        api_.Emit("shortcut", "bookmarks");
-        return false;
-      }
-      if (evt.virtual_key_code == 0x49) {  // 'I' (TS3 Identities)
-        api_.Emit("shortcut", "identities");
-        return false;
-      }
-      if (evt.virtual_key_code == 0x51) {  // 'Q'
-        backend_.Stop();
-        app_->Quit();
-        return false;
-      }
-    }
 
     // Native press/release tracking for Push-to-Talk and Whisper hold keys (F1..F12, Ctrl+Space, Alt+Space)
     if (evt.type == KeyEvent::kType_RawKeyDown) {
@@ -337,8 +343,13 @@ class TuimSpeakApp : public WindowListener {
 
   void OnClose(Window* window) override {
     if (window == window_.get()) {
-      backend_.Stop();
-      app_->Quit();
+      if (quitting_) {
+        backend_.Stop();
+        app_->Quit();
+      } else {
+        // Keep voice connection alive in background when closing the window
+        tuim::HideMainWindow(window_->native_handle());
+      }
     }
   }
 

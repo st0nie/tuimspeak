@@ -1,12 +1,12 @@
 #!/bin/sh
-# tuimspeak installer for macOS and Linux (docs/tuimspeak-architecture.md §12.3).
+# tuimspeak installer for macOS (Apple Silicon).
 #
 #   curl -fsSL https://raw.githubusercontent.com/st0nie/tuimspeak/main/install.sh | sh
 #
 # Installs the latest release (or $TUIMSPEAK_VERSION) into
 # ${XDG_DATA_HOME:-~/.local/share}/tuimspeak/versions/<version>/ and points
 # ~/.local/bin/tuimspeak at it. Running it again updates; tuimspeak also
-# updates itself (§12.4). $TUIMSPEAK_REPO selects another repository.
+# updates itself. $TUIMSPEAK_REPO selects another repository.
 set -eu
 
 REPO="${TUIMSPEAK_REPO:-st0nie/tuimspeak}"
@@ -22,24 +22,12 @@ need uname
 
 os=$(uname -s)
 arch=$(uname -m)
-case "$os" in
-  Linux) os=linux ;;
-  Darwin) os=darwin ;;
-  *) die "unsupported system: $os (on Windows, use install.ps1)" ;;
-esac
-case "$arch" in
-  x86_64 | amd64) arch=x64 ;;
-  arm64 | aarch64) arch=arm64 ;;
-  *) die "unsupported CPU: $arch" ;;
-esac
-# An x86 shell under Rosetta on Apple Silicon still gets the native build.
-if [ "$os" = darwin ] && [ "$arch" = x64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
+[ "$os" = Darwin ] || die "TuimSpeak targets macOS only (detected: $os)"
+if [ "$arch" = x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
   arch=arm64
 fi
-platform="$os-$arch"
-if [ "$platform" = darwin-x64 ]; then
-  die "there is no prebuilt version for Intel Macs; build from source: https://github.com/$REPO#from-source"
-fi
+[ "$arch" = arm64 ] || die "prebuilt releases target Apple Silicon Macs (arm64)"
+platform="darwin-arm64"
 asset="tuimspeak-$platform.tar.gz"
 
 if [ -z "$VERSION" ]; then

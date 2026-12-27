@@ -25,4 +25,5 @@ if (!result.success) {
 
 copyFileSync(join(root, "gui", "index.html"), join(outDir, "index.html"));
 copyFileSync(join(root, "gui", "styles.css"), join(outDir, "styles.css"));
+copyFileSync(join(root, "native", "gui", "resources", "AppIcon.svg"), join(outDir, "logo.svg"));
 console.log(`Built GUI assets -> ${outDir}`);

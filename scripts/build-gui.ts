@@ -3,7 +3,7 @@
  * Builds the native macOS Ultralight host (TuimSpeak.app) with CMake.
  * Requires the Ultralight SDK in native/ultralight-sdk/ (or ULTRALIGHT_SDK_DIR).
  */
-import { cpSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -22,7 +22,11 @@ function run(cmd: string, args: string[]) {
   if (res.status !== 0) process.exit(res.status ?? 1);
 }
 
-// 1. Build web frontend assets first so CMake POST_BUILD copies them into TuimSpeak.app/Contents/Resources/assets
+// 1. Ensure macOS AppIcon.icns exists and build web frontend assets
+const icnsSrc = join(guiSrc, "resources", "AppIcon.icns");
+if (!existsSync(icnsSrc)) {
+  run("bun", ["run", join(root, "scripts", "build-icon.ts")]);
+}
 run("bun", ["run", join(root, "scripts", "build-ui.ts")]);
 
 // 2. Configure & build native macOS Ultralight app bundle
@@ -36,9 +40,13 @@ run("cmake", [
 ]);
 run("cmake", ["--build", guiBuild, "-j8"]);
 
-// Always sync latest frontend assets into the bundle (CMake POST_BUILD only fires when C++ relinks).
-const bundleAssets = join(guiBuild, "TuimSpeak.app", "Contents", "Resources", "assets");
+// Always sync latest frontend assets & AppIcon.icns into the bundle (CMake POST_BUILD only fires when C++ relinks).
+const bundleResources = join(guiBuild, "TuimSpeak.app", "Contents", "Resources");
+const bundleAssets = join(bundleResources, "assets");
 mkdirSync(bundleAssets, { recursive: true });
 cpSync(join(root, "gui", "dist"), bundleAssets, { recursive: true });
+if (existsSync(icnsSrc)) {
+  copyFileSync(icnsSrc, join(bundleResources, "AppIcon.icns"));
+}
 
 console.log(`Built Ultralight app bundle -> ${join(guiBuild, "TuimSpeak.app")}`);

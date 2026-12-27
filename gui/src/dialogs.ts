@@ -102,17 +102,13 @@ function macSwitch(id: string, checked: boolean): string {
 export function updateSettingsVoiceMeter(container: HTMLElement, voice: VoiceTelemetry): void {
   const fill = container.querySelector<HTMLElement>("#cal-fill");
   if (!fill) return;
-  const fillRaw = container.querySelector<HTMLElement>("#cal-fill-raw");
-  const noiseFloor = container.querySelector<HTMLElement>("#cal-noise-floor");
   const thresh = container.querySelector<HTMLElement>("#cal-threshold");
   const dbEl = container.querySelector<HTMLElement>("#cal-db");
   const gateEl = container.querySelector<HTMLElement>("#cal-gate");
 
   fill.style.width = `${rmsToMeterPct(voice.level).toFixed(1)}%`;
-  if (fillRaw) fillRaw.style.width = `${rmsToMeterPct(voice.rawLevel).toFixed(1)}%`;
-  if (noiseFloor) noiseFloor.style.width = `${rmsToMeterPct(voice.noiseFloor).toFixed(1)}%`;
   if (thresh) thresh.style.left = `${rmsToMeterPct(voice.effectiveThreshold).toFixed(1)}%`;
-  if (dbEl) dbEl.textContent = `${rmsToDb(voice.rawLevel).toFixed(1)} dB`;
+  if (dbEl) dbEl.textContent = `${rmsToDb(voice.level).toFixed(1)} dB`;
   if (gateEl) {
     gateEl.textContent = voice.gateOpen ? "Voice Detected" : "Silent";
     gateEl.style.color = voice.gateOpen ? "var(--green)" : "var(--text-muted)";
@@ -769,15 +765,13 @@ function renderSettingsModal(
           </div>
 
           <div class="meter-track large" id="cal-meter-track" style="cursor:ew-resize" title="Click or drag to adjust activation threshold">
-            <div class="meter-noise-floor" id="cal-noise-floor"></div>
-            <div class="meter-fill-raw" id="cal-fill-raw"></div>
             <div class="meter-fill" id="cal-fill"></div>
             <div class="meter-threshold" id="cal-threshold"></div>
           </div>
 
           <div class="form-row-2">
             <div class="form-row">
-              <label class="form-label"><span>${c.autoGate ? "Minimum Threshold" : "Activation Threshold"}</span></label>
+              <label class="form-label"><span>Activation Threshold</span></label>
               <div class="slider-row">
                 <input type="range" class="mac-slider" id="set-vad-threshold" min="0.002" max="0.25" step="0.002" value="${Math.min(0.25, c.vadThreshold)}" />
                 <span class="slider-val" id="val-vad-threshold">${rmsToDb(c.vadThreshold).toFixed(0)} dB</span>
@@ -799,11 +793,29 @@ function renderSettingsModal(
         <div class="settings-group">
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-name">Echo Cancellation ${state.audio.aec === "apple-vpio" ? `<span class="hint-text" style="color:var(--green);font-weight:600">· Apple Hardware Active</span>` : ""}</div>
-              <div class="setting-desc">Uses Apple CoreAudio VoiceProcessingIO to cancel speaker echo at the hardware level</div>
+              <div class="setting-name">Apple Voice Processing ${state.audio.aec === "apple-vpio" ? `<span class="hint-text" style="color:var(--green);font-weight:600">· Active</span>` : ""}</div>
+              <div class="setting-desc">Hardware echo cancellation, background noise removal, and beamforming via macOS CoreAudio</div>
             </div>
             ${macSwitch("set-aec", c.echoCancellation)}
           </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Automatic Volume Control</div>
+              <div class="setting-desc">Automatically balances quiet and loud speech${state.audio.aec === "apple-vpio" ? " (Apple hardware AGC)" : ""}</div>
+            </div>
+            ${macSwitch("set-auto-volume", c.autoVolume)}
+          </div>
+          ${
+            !c.autoVolume
+              ? `<div class="setting-row" style="padding-top:6px;padding-bottom:6px;background:var(--content-secondary)">
+                  <div class="setting-info"><div class="setting-desc">Manual microphone gain</div></div>
+                  <div class="slider-row" style="width:200px">
+                    <input type="range" class="mac-slider" id="set-input-gain" min="0.2" max="4.0" step="0.05" value="${c.inputGain}" />
+                    <span class="slider-val" id="val-input-gain">${c.inputGain.toFixed(2)}×</span>
+                  </div>
+                </div>`
+              : ""
+          }
           <div class="setting-row">
             <div class="setting-info">
               <div class="setting-name">Echo Reduction</div>
@@ -822,44 +834,6 @@ function renderSettingsModal(
                 </div>`
               : ""
           }
-          <div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-name">Remove Background Noise</div>
-              <div class="setting-desc">Suppresses steady fan, air conditioning, and ambient room noise</div>
-            </div>
-            ${macSwitch("set-noise-supp", c.noiseSuppression)}
-          </div>
-          <div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-name">Automatic Volume Control</div>
-              <div class="setting-desc">Automatically balances quiet and loud speech to a consistent level</div>
-            </div>
-            ${macSwitch("set-auto-volume", c.autoVolume)}
-          </div>
-          ${
-            c.autoVolume
-              ? `<div class="setting-row" style="padding-top:6px;padding-bottom:6px;background:var(--content-secondary)">
-                  <div class="setting-info"><div class="setting-desc">Target output loudness</div></div>
-                  <div class="slider-row" style="width:200px">
-                    <input type="range" class="mac-slider" id="set-agc-target" min="0.05" max="0.45" step="0.01" value="${c.autoVolumeTarget}" />
-                    <span class="slider-val" id="val-agc-target">${rmsToDb(c.autoVolumeTarget).toFixed(0)} dB</span>
-                  </div>
-                </div>`
-              : `<div class="setting-row" style="padding-top:6px;padding-bottom:6px;background:var(--content-secondary)">
-                  <div class="setting-info"><div class="setting-desc">Manual microphone gain</div></div>
-                  <div class="slider-row" style="width:200px">
-                    <input type="range" class="mac-slider" id="set-input-gain" min="0.2" max="4.0" step="0.05" value="${c.inputGain}" />
-                    <span class="slider-val" id="val-input-gain">${c.inputGain.toFixed(2)}×</span>
-                  </div>
-                </div>`
-          }
-          <div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-name">Adaptive Noise Gate</div>
-              <div class="setting-desc">Automatically adjusts voice activation above current room noise</div>
-            </div>
-            ${macSwitch("set-auto-gate", c.autoGate)}
-          </div>
           <div class="setting-row">
             <div class="setting-info">
               <div class="setting-name">Noise Gate in Push-To-Talk</div>
@@ -1078,27 +1052,15 @@ function renderSettingsModal(
       if (lbl) lbl.textContent = `-${v} dB`;
       cb.send("setConfig", { patch: { echoReductionDb: v } });
     });
-    el.querySelector<HTMLInputElement>("#set-noise-supp")?.addEventListener("change", (e) =>
-      cb.send("setConfig", { patch: { noiseSuppression: (e.target as HTMLInputElement).checked } }),
-    );
     el.querySelector<HTMLInputElement>("#set-auto-volume")?.addEventListener("change", (e) =>
       cb.send("setConfig", { patch: { autoVolume: (e.target as HTMLInputElement).checked } }),
     );
-    el.querySelector<HTMLInputElement>("#set-agc-target")?.addEventListener("input", (e) => {
-      const v = Number((e.target as HTMLInputElement).value);
-      const lbl = el.querySelector("#val-agc-target");
-      if (lbl) lbl.textContent = `${rmsToDb(v).toFixed(0)} dB`;
-      cb.send("setConfig", { patch: { autoVolumeTarget: v } });
-    });
     el.querySelector<HTMLInputElement>("#set-input-gain")?.addEventListener("input", (e) => {
       const v = Number((e.target as HTMLInputElement).value);
       const lbl = el.querySelector("#val-input-gain");
       if (lbl) lbl.textContent = `${v.toFixed(2)}×`;
       cb.send("setConfig", { patch: { inputGain: v } });
     });
-    el.querySelector<HTMLInputElement>("#set-auto-gate")?.addEventListener("change", (e) =>
-      cb.send("setConfig", { patch: { autoGate: (e.target as HTMLInputElement).checked } }),
-    );
     el.querySelector<HTMLInputElement>("#set-noise-gate")?.addEventListener("change", (e) =>
       cb.send("setConfig", { patch: { noiseGate: (e.target as HTMLInputElement).checked } }),
     );
@@ -1159,9 +1121,9 @@ function renderHelpModal(el: HTMLElement, cb: DialogCallbacks): void {
     ["⌘S / ⌘N", "Connect to a TeamSpeak server"],
     ["⌘B", "Manage Bookmarks"],
     ["⌘I", "Manage Identities"],
-    ["⌘, / F2", "Open Preferences (Capture, Echo Cancellation, Playback)"],
-    ["F1", "Show Shortcuts & Help"],
-    ["⌘Q", "Quit TuimSpeak"],
+    ["⌘, / F2", "Open Preferences (Capture, Apple Voice Processing, Playback)"],
+    ["⌘M / ⌘W", "Minimize to Dock / Hide Window to Menu Bar (keeps voice active)"],
+    ["⌘H / ⌘Q", "Hide App / Quit TuimSpeak"],
     ["Double-click channel", "Join channel"],
     ["Double-click user", "Open private chat"],
     ["Right-click row", "Context menu (volume, whisper, poke, moderation, files)"],

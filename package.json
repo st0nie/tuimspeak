@@ -13,9 +13,11 @@
     "dev:demo": "bun run scripts/dev-gui.ts --demo",
     "core": "bun run src/main.ts",
     "build:native": "bun run scripts/build-native.ts",
+    "build:icon": "bun run scripts/build-icon.ts",
     "build:ui": "bun run scripts/build-ui.ts",
     "build:gui": "bun run scripts/build-gui.ts",
     "build": "bun run scripts/build.ts",
+    "build:dmg": "bun run scripts/build-dmg.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },

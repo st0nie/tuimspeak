@@ -17,6 +17,7 @@ add_executable(TuimSpeak MACOSX_BUNDLE
 target_link_libraries(TuimSpeak PRIVATE
   Ultralight::AppCore
   "-framework Cocoa"
+  "-framework Carbon"
   "-framework AVFoundation"
   "-framework UniformTypeIdentifiers"
 )
@@ -35,6 +36,17 @@ set_source_files_properties(src/platform_mac.mm PROPERTIES
 )
 
 ultralight_copy_runtime_files(TuimSpeak)
+
+# Copy macOS AppIcon.icns into TuimSpeak.app/Contents/Resources/
+set(APP_ICON_ICNS "${CMAKE_CURRENT_SOURCE_DIR}/resources/AppIcon.icns")
+if(EXISTS "${APP_ICON_ICNS}")
+  add_custom_command(TARGET TuimSpeak POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:TuimSpeak>/Resources"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${APP_ICON_ICNS}"
+      "$<TARGET_BUNDLE_CONTENT_DIR:TuimSpeak>/Resources/AppIcon.icns"
+  )
+endif()
 
 # Copy built web UI assets into TuimSpeak.app/Contents/Resources/assets
 set(GUI_ASSETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../gui/dist")

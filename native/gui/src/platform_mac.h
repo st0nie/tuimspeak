@@ -4,6 +4,13 @@
 
 namespace tuim {
 
+struct MacAppCallbacks {
+  std::function<void(std::string)> onShortcut;
+  std::function<void()> onToggleMic;
+  std::function<void()> onToggleSpeaker;
+  std::function<void()> onQuit;
+};
+
 /// Returns the directory containing the running executable (e.g. TuimSpeak.app/Contents/MacOS).
 std::string GetExecutableDir();
 
@@ -16,6 +23,25 @@ std::string GetMicrophoneAuthStatus();
 /// Requests macOS microphone access asynchronously via AVFoundation.
 /// Calls `onResult` with the resulting status string (may fire on an arbitrary queue).
 void RequestMicrophoneAccess(std::function<void(std::string)> onResult);
+
+/// Installs native macOS Main Menu Bar (TuimSpeak, Connections, Bookmarks, Self, Edit, Window, Help),
+/// top-right menu bar tray icon (NSStatusItem), Dock icon reopen handler, and minimize/hide-to-background.
+void SetupMacAppIntegration(void* nsWindowHandle, MacAppCallbacks callbacks);
+
+/// Updates live tray & Self menu checkmarks for mic/speaker mute and connection state.
+void UpdateMacTrayState(bool micMuted, bool speakerMuted, bool connected);
+
+/// Brings the main window back from minimized or hidden state and focuses it.
+void ShowMainWindow(void* nsWindowHandle);
+
+/// Hides the main window to the background without disconnecting active voice sessions.
+void HideMainWindow(void* nsWindowHandle);
+
+/// Minimizes the main window into the macOS Dock.
+void MinimizeMainWindow(void* nsWindowHandle);
+
+/// Removes tray icon and AppleEvent handler before app exit.
+void TeardownMacAppIntegration();
 
 /// Opens a native macOS NSOpenPanel and returns the chosen path, or empty string if canceled.
 /// `extensionsCsv` is optional comma-separated extensions like "ini,txt".

@@ -49,22 +49,23 @@ describe("GuiBridge", () => {
       identity: "",
     });
     fake.push(snapshot([client(1, 1, "alice"), client(2, 1, "bob")]));
-    controller.setConfig({ autoVolume: true, autoGate: true, vadThreshold: 0.03 });
+    controller.setConfig({ autoVolume: true, vadThreshold: 0.03 });
     bridge.pushState();
 
     const lastState = JSON.parse(sentLines.at(-1)!) as {
       type: string;
       state: {
         activeId: string;
-        config: { autoVolume: boolean; autoGate: boolean; vadThreshold: number };
-        voice: { effectiveThreshold: number; gain: number };
+        config: { autoVolume: boolean; vadThreshold: number };
+        voice: { effectiveThreshold: number };
         sessions: Record<string, { tree: unknown[]; server: { serverName: string } }>;
       };
     };
     expect(lastState.type).toBe("state");
     expect(lastState.state.activeId).toBe(sess.id);
     expect(lastState.state.config.autoVolume).toBe(true);
-    expect(lastState.state.config.autoGate).toBe(true);
+    expect(lastState.state.config.vadThreshold).toBe(0.03);
+    expect(lastState.state.voice.effectiveThreshold).toBe(0.03);
     expect(lastState.state.sessions[sess.id]!.server.serverName).toBe("Test TS");
     expect(lastState.state.sessions[sess.id]!.tree.length).toBeGreaterThan(2);
 

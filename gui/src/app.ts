@@ -350,14 +350,12 @@ function updateVoiceMeters(voice: VoiceTelemetry): void {
   const gateDot = $("dock-gate-dot");
   const dbEl = $("dock-db");
   const fill = $("dock-fill");
-  const noiseFloor = $("dock-noise-floor");
   const threshold = $("dock-threshold");
 
   const open = voice.gateOpen || voice.talking;
   gateDot.classList.toggle("open", open);
   dbEl.textContent = `${rmsToDb(voice.level).toFixed(0)} dB`;
   fill.style.width = `${rmsToMeterPct(voice.level).toFixed(1)}%`;
-  noiseFloor.style.width = `${rmsToMeterPct(voice.noiseFloor).toFixed(1)}%`;
   threshold.style.left = `${rmsToMeterPct(voice.effectiveThreshold).toFixed(1)}%`;
 
   if (currentModal?.kind === "settings") {
@@ -472,7 +470,7 @@ function renderEmptyView(s: AppViewState): void {
   emptyEl.innerHTML = `
     <div class="empty-box">
       <div class="empty-icon">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 0 1 16 0v4a3 3 0 0 1-3 3h-1.5a1.5 1.5 0 0 1-1.5-1.5v-4A1.5 1.5 0 0 1 15.5 12H18a6 6 0 0 0-12 0h2.5A1.5 1.5 0 0 1 10 13.5v4A1.5 1.5 0 0 1 8.5 19H7a3 3 0 0 1-3-3v-4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        <img src="logo.svg" alt="TuimSpeak" width="76" height="76" draggable="false" />
       </div>
       <h2>Not Connected</h2>
       <p>Connect to a TeamSpeak 3, TeamSpeak 6, or TeaSpeak server to join a channel.</p>

@@ -17,16 +17,11 @@ export interface Config {
   vadThreshold: number;
   vadHangoverMs: number;
   autoVolume: boolean;
-  autoVolumeTarget: number;
-  autoVolumeMaxGain: number;
   inputGain: number;
-  autoGate: boolean;
-  autoGateMargin: number;
   noiseGate: boolean;
   echoCancellation: boolean;
   echoReduction: boolean;
   echoReductionDb: number;
-  noiseSuppression: boolean;
   defaultIdentity: string;
   theme: ThemeMode;
   inputDevice: string;
@@ -82,11 +77,8 @@ export interface AudioStatus {
 }
 
 export interface VoiceTelemetry {
-  rawLevel: number;
   level: number;
   peak: number;
-  gain: number;
-  noiseFloor: number;
   effectiveThreshold: number;
   gateOpen: boolean;
   talking: boolean;

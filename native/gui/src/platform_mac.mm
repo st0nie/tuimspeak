@@ -1,13 +1,181 @@
 #include "platform_mac.h"
 
 #import <AVFoundation/AVFoundation.h>
+#import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <mach-o/dyld.h>
 
 #include <filesystem>
+#include <memory>
 #include <sstream>
 #include <vector>
+
+@interface TuimMacController : NSObject <NSMenuDelegate>
+@property(nonatomic, weak) NSWindow* mainWindow;
+@property(nonatomic, strong) NSStatusItem* statusItem;
+@property(nonatomic, strong) NSMenuItem* trayToggleWindowItem;
+@property(nonatomic, strong) NSMenuItem* trayStatusItem;
+@property(nonatomic, strong) NSMenuItem* trayMicItem;
+@property(nonatomic, strong) NSMenuItem* traySpkItem;
+@property(nonatomic, strong) NSMenuItem* menuMicItem;
+@property(nonatomic, strong) NSMenuItem* menuSpkItem;
+@end
+
+namespace {
+tuim::MacAppCallbacks g_callbacks;
+TuimMacController* g_macController = nil;
+
+NSImage* CreateTrayTemplateImage() {
+  NSImage* img = [NSImage imageWithSize:NSMakeSize(18, 18)
+                                flipped:NO
+                         drawingHandler:^BOOL(NSRect /*dstRect*/) {
+                           [[NSColor blackColor] setStroke];
+                           [[NSColor blackColor] setFill];
+
+                           // Headset headband arch
+                           NSBezierPath* arch = [NSBezierPath bezierPath];
+                           [arch setLineWidth:1.85];
+                           [arch setLineCapStyle:NSLineCapStyleRound];
+                           [arch moveToPoint:NSMakePoint(3.4, 8.2)];
+                           [arch lineToPoint:NSMakePoint(3.4, 9.6)];
+                           [arch appendBezierPathWithArcWithCenter:NSMakePoint(9.0, 9.6)
+                                                            radius:5.6
+                                                        startAngle:180
+                                                          endAngle:0
+                                                         clockwise:YES];
+                           [arch lineToPoint:NSMakePoint(14.6, 8.2)];
+                           [arch stroke];
+
+                           // Left & right ear cups
+                           [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(2.1, 4.4, 2.7, 5.2)
+                                                            xRadius:1.35
+                                                            yRadius:1.35] fill];
+                           [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(13.2, 4.4, 2.7, 5.2)
+                                                            xRadius:1.35
+                                                            yRadius:1.35] fill];
+
+                           // 3 center voice bars
+                           [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(6.5, 6.2, 1.25, 3.6)
+                                                            xRadius:0.62
+                                                            yRadius:0.62] fill];
+                           [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(8.38, 4.6, 1.25, 6.8)
+                                                            xRadius:0.62
+                                                            yRadius:0.62] fill];
+                           [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(10.25, 6.2, 1.25, 3.6)
+                                                            xRadius:0.62
+                                                            yRadius:0.62] fill];
+
+                           return YES;
+                         }];
+  [img setTemplate:YES];
+  return img;
+}
+}  // namespace
+
+@implementation TuimMacController
+
+- (void)showMainWindow:(id)sender {
+  (void)sender;
+  NSWindow* win = self.mainWindow;
+  if (!win) return;
+  if ([win isMiniaturized]) {
+    [win deminiaturize:nil];
+  }
+  [win makeKeyAndOrderFront:nil];
+  [NSApp activateIgnoringOtherApps:YES];
+}
+
+- (void)hideMainWindow:(id)sender {
+  (void)sender;
+  NSWindow* win = self.mainWindow;
+  if (!win) return;
+  if (([win styleMask] & NSWindowStyleMaskFullScreen) != 0) {
+    [win toggleFullScreen:nil];
+  }
+  [win orderOut:nil];
+}
+
+- (void)toggleMainWindow:(id)sender {
+  NSWindow* win = self.mainWindow;
+  if (!win) return;
+  if ([win isVisible] && ![win isMiniaturized]) {
+    [self hideMainWindow:sender];
+  } else {
+    [self showMainWindow:sender];
+  }
+}
+
+- (void)minimizeMainWindow:(id)sender {
+  (void)sender;
+  NSWindow* win = self.mainWindow;
+  if (!win) return;
+  [win miniaturize:nil];
+}
+
+- (void)handleReopenEvent:(NSAppleEventDescriptor*)event withReplyEvent:(NSAppleEventDescriptor*)replyEvent {
+  (void)event;
+  (void)replyEvent;
+  [self showMainWindow:nil];
+}
+
+- (void)menuWillOpen:(NSMenu*)menu {
+  (void)menu;
+  NSWindow* win = self.mainWindow;
+  BOOL visible = (win != nil) && [win isVisible] && ![win isMiniaturized];
+  self.trayToggleWindowItem.title = visible ? @"Hide TuimSpeak" : @"Show TuimSpeak";
+}
+
+- (void)openConnect:(id)sender {
+  (void)sender;
+  [self showMainWindow:nil];
+  if (g_callbacks.onShortcut) g_callbacks.onShortcut("connect");
+}
+
+- (void)openBookmarks:(id)sender {
+  (void)sender;
+  [self showMainWindow:nil];
+  if (g_callbacks.onShortcut) g_callbacks.onShortcut("bookmarks");
+}
+
+- (void)openIdentities:(id)sender {
+  (void)sender;
+  [self showMainWindow:nil];
+  if (g_callbacks.onShortcut) g_callbacks.onShortcut("identities");
+}
+
+- (void)openSettings:(id)sender {
+  (void)sender;
+  [self showMainWindow:nil];
+  if (g_callbacks.onShortcut) g_callbacks.onShortcut("settings");
+}
+
+- (void)openHelp:(id)sender {
+  (void)sender;
+  [self showMainWindow:nil];
+  if (g_callbacks.onShortcut) g_callbacks.onShortcut("help");
+}
+
+- (void)toggleMic:(id)sender {
+  (void)sender;
+  if (g_callbacks.onToggleMic) g_callbacks.onToggleMic();
+}
+
+- (void)toggleSpeaker:(id)sender {
+  (void)sender;
+  if (g_callbacks.onToggleSpeaker) g_callbacks.onToggleSpeaker();
+}
+
+- (void)quitApp:(id)sender {
+  (void)sender;
+  if (g_callbacks.onQuit) {
+    g_callbacks.onQuit();
+  } else {
+    [NSApp terminate:nil];
+  }
+}
+
+@end
 
 namespace tuim {
 
@@ -73,6 +241,245 @@ void RequestMicrophoneAccess(std::function<void(std::string)> onResult) {
         (*cb)(granted ? "authorized" : "denied");
       }
     }];
+  }
+}
+
+void SetupMacAppIntegration(void* nsWindowHandle, MacAppCallbacks callbacks) {
+  @autoreleasepool {
+    g_callbacks = std::move(callbacks);
+    if (!g_macController) {
+      g_macController = [[TuimMacController alloc] init];
+    }
+
+    NSWindow* win = (__bridge NSWindow*)nsWindowHandle;
+    g_macController.mainWindow = win;
+
+    if (win) {
+      [win setReleasedWhenClosed:NO];
+      [win setStyleMask:([win styleMask] | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable)];
+
+      // Keep traffic lights fully active: yellow minimizes to Dock, red hides to background (keeps voice alive!)
+      NSButton* minBtn = [win standardWindowButton:NSWindowMiniaturizeButton];
+      if (minBtn) [minBtn setEnabled:YES];
+
+      NSButton* closeBtn = [win standardWindowButton:NSWindowCloseButton];
+      if (closeBtn) {
+        [closeBtn setEnabled:YES];
+        [closeBtn setTarget:g_macController];
+        [closeBtn setAction:@selector(hideMainWindow:)];
+      }
+    }
+
+    // 1. Native macOS Top-Left Main Menu Bar
+    NSMenu* mainMenu = [[NSMenu alloc] initWithTitle:@"MainMenu"];
+
+    // App Menu (TuimSpeak)
+    NSMenuItem* appMenuItem = [[NSMenuItem alloc] initWithTitle:@"TuimSpeak" action:nil keyEquivalent:@""];
+    NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"TuimSpeak"];
+    [appMenu addItemWithTitle:@"About TuimSpeak" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem* prefsItem = [appMenu addItemWithTitle:@"Settings…" action:@selector(openSettings:) keyEquivalent:@","];
+    [prefsItem setTarget:g_macController];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+    [appMenu addItemWithTitle:@"Hide TuimSpeak" action:@selector(hide:) keyEquivalent:@"h"];
+    NSMenuItem* hideOthers = [appMenu addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"];
+    [hideOthers setKeyEquivalentModifierMask:(NSEventModifierFlagCommand | NSEventModifierFlagOption)];
+    [appMenu addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem* quitItem = [appMenu addItemWithTitle:@"Quit TuimSpeak" action:@selector(quitApp:) keyEquivalent:@"q"];
+    [quitItem setTarget:g_macController];
+    [appMenuItem setSubmenu:appMenu];
+    [mainMenu addItem:appMenuItem];
+
+    // Connections Menu (TeamSpeak 3 standard)
+    NSMenuItem* connMenuItem = [[NSMenuItem alloc] initWithTitle:@"Connections" action:nil keyEquivalent:@""];
+    NSMenu* connMenu = [[NSMenu alloc] initWithTitle:@"Connections"];
+    NSMenuItem* connectItem = [connMenu addItemWithTitle:@"Connect…" action:@selector(openConnect:) keyEquivalent:@"s"];
+    [connectItem setTarget:g_macController];
+    NSMenuItem* connectTabItem = [connMenu addItemWithTitle:@"Connect in New Tab…" action:@selector(openConnect:) keyEquivalent:@"n"];
+    [connectTabItem setTarget:g_macController];
+    [connMenuItem setSubmenu:connMenu];
+    [mainMenu addItem:connMenuItem];
+
+    // Bookmarks Menu
+    NSMenuItem* bmMenuItem = [[NSMenuItem alloc] initWithTitle:@"Bookmarks" action:nil keyEquivalent:@""];
+    NSMenu* bmMenu = [[NSMenu alloc] initWithTitle:@"Bookmarks"];
+    NSMenuItem* manageBmItem = [bmMenu addItemWithTitle:@"Manage Bookmarks…" action:@selector(openBookmarks:) keyEquivalent:@"b"];
+    [manageBmItem setTarget:g_macController];
+    [bmMenuItem setSubmenu:bmMenu];
+    [mainMenu addItem:bmMenuItem];
+
+    // Self Menu (TeamSpeak 3 standard)
+    NSMenuItem* selfMenuItem = [[NSMenuItem alloc] initWithTitle:@"Self" action:nil keyEquivalent:@""];
+    NSMenu* selfMenu = [[NSMenu alloc] initWithTitle:@"Self"];
+    NSMenuItem* idItem = [selfMenu addItemWithTitle:@"Identities…" action:@selector(openIdentities:) keyEquivalent:@"i"];
+    [idItem setTarget:g_macController];
+    [selfMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem* micItem = [selfMenu addItemWithTitle:@"Mute Microphone" action:@selector(toggleMic:) keyEquivalent:@"x"];
+    [micItem setKeyEquivalentModifierMask:NSEventModifierFlagControl];
+    [micItem setTarget:g_macController];
+    g_macController.menuMicItem = micItem;
+    NSMenuItem* spkItem = [selfMenu addItemWithTitle:@"Mute Speakers" action:@selector(toggleSpeaker:) keyEquivalent:@"d"];
+    [spkItem setKeyEquivalentModifierMask:NSEventModifierFlagControl];
+    [spkItem setTarget:g_macController];
+    g_macController.menuSpkItem = spkItem;
+    [selfMenuItem setSubmenu:selfMenu];
+    [mainMenu addItem:selfMenuItem];
+
+    // Edit Menu (native macOS text editing shortcuts)
+    NSMenuItem* editMenuItem = [[NSMenuItem alloc] initWithTitle:@"Edit" action:nil keyEquivalent:@""];
+    NSMenu* editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [editMenu addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    NSMenuItem* redoItem = [editMenu addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    [redoItem setKeyEquivalentModifierMask:(NSEventModifierFlagCommand | NSEventModifierFlagShift)];
+    [editMenu addItem:[NSMenuItem separatorItem]];
+    [editMenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [editMenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [editMenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [editMenuItem setSubmenu:editMenu];
+    [mainMenu addItem:editMenuItem];
+
+    // Window Menu (native macOS Minimize / Zoom / Close to Background)
+    NSMenuItem* winMenuItem = [[NSMenuItem alloc] initWithTitle:@"Window" action:nil keyEquivalent:@""];
+    NSMenu* winMenu = [[NSMenu alloc] initWithTitle:@"Window"];
+    NSMenuItem* minMenuItem = [winMenu addItemWithTitle:@"Minimize" action:@selector(minimizeMainWindow:) keyEquivalent:@"m"];
+    [minMenuItem setTarget:g_macController];
+    [winMenu addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
+    NSMenuItem* closeWinItem = [winMenu addItemWithTitle:@"Close Window" action:@selector(hideMainWindow:) keyEquivalent:@"w"];
+    [closeWinItem setTarget:g_macController];
+    [winMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem* showWinItem = [winMenu addItemWithTitle:@"Show TuimSpeak" action:@selector(showMainWindow:) keyEquivalent:@""];
+    [showWinItem setTarget:g_macController];
+    [winMenu addItemWithTitle:@"Bring All to Front" action:@selector(arrangeInFront:) keyEquivalent:@""];
+    [winMenuItem setSubmenu:winMenu];
+    [mainMenu addItem:winMenuItem];
+
+    // Help Menu
+    NSMenuItem* helpMenuItem = [[NSMenuItem alloc] initWithTitle:@"Help" action:nil keyEquivalent:@""];
+    NSMenu* helpMenu = [[NSMenu alloc] initWithTitle:@"Help"];
+    NSMenuItem* shortcutsItem = [helpMenu addItemWithTitle:@"Keyboard Shortcuts & Help" action:@selector(openHelp:) keyEquivalent:@"?"];
+    [shortcutsItem setTarget:g_macController];
+    [helpMenuItem setSubmenu:helpMenu];
+    [mainMenu addItem:helpMenuItem];
+
+    [NSApp setMainMenu:mainMenu];
+    [NSApp setWindowsMenu:winMenu];
+    [NSApp setHelpMenu:helpMenu];
+
+    // 2. macOS Top-Right Status Bar Tray Icon (NSStatusItem)
+    if (!g_macController.statusItem) {
+      NSStatusItem* item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
+      if (item.button) {
+        item.button.image = CreateTrayTemplateImage();
+        item.button.toolTip = @"TuimSpeak";
+      }
+      NSMenu* trayMenu = [[NSMenu alloc] initWithTitle:@"TuimSpeak"];
+      trayMenu.delegate = g_macController;
+
+      NSMenuItem* statusLine = [[NSMenuItem alloc] initWithTitle:@"TuimSpeak · Not Connected" action:nil keyEquivalent:@""];
+      [statusLine setEnabled:NO];
+      [trayMenu addItem:statusLine];
+      g_macController.trayStatusItem = statusLine;
+
+      NSMenuItem* toggleWin = [[NSMenuItem alloc] initWithTitle:@"Show TuimSpeak" action:@selector(toggleMainWindow:) keyEquivalent:@""];
+      [toggleWin setTarget:g_macController];
+      [trayMenu addItem:toggleWin];
+      g_macController.trayToggleWindowItem = toggleWin;
+
+      [trayMenu addItem:[NSMenuItem separatorItem]];
+
+      NSMenuItem* trayMic = [[NSMenuItem alloc] initWithTitle:@"Mute Microphone" action:@selector(toggleMic:) keyEquivalent:@""];
+      [trayMic setTarget:g_macController];
+      [trayMenu addItem:trayMic];
+      g_macController.trayMicItem = trayMic;
+
+      NSMenuItem* traySpk = [[NSMenuItem alloc] initWithTitle:@"Mute Speakers" action:@selector(toggleSpeaker:) keyEquivalent:@""];
+      [traySpk setTarget:g_macController];
+      [trayMenu addItem:traySpk];
+      g_macController.traySpkItem = traySpk;
+
+      [trayMenu addItem:[NSMenuItem separatorItem]];
+
+      NSMenuItem* trayConnect = [[NSMenuItem alloc] initWithTitle:@"Connect…" action:@selector(openConnect:) keyEquivalent:@""];
+      [trayConnect setTarget:g_macController];
+      [trayMenu addItem:trayConnect];
+
+      NSMenuItem* trayPrefs = [[NSMenuItem alloc] initWithTitle:@"Settings…" action:@selector(openSettings:) keyEquivalent:@""];
+      [trayPrefs setTarget:g_macController];
+      [trayMenu addItem:trayPrefs];
+
+      [trayMenu addItem:[NSMenuItem separatorItem]];
+
+      NSMenuItem* trayQuit = [[NSMenuItem alloc] initWithTitle:@"Quit TuimSpeak" action:@selector(quitApp:) keyEquivalent:@""];
+      [trayQuit setTarget:g_macController];
+      [trayMenu addItem:trayQuit];
+
+      item.menu = trayMenu;
+      g_macController.statusItem = item;
+    }
+
+    // 3. Dock Icon Click -> Restore window if minimized or hidden in background
+    [[NSAppleEventManager sharedAppleEventManager] setEventHandler:g_macController
+                                                       andSelector:@selector(handleReopenEvent:withReplyEvent:)
+                                                     forEventClass:kCoreEventClass
+                                                        andEventID:kAEReopenApplication];
+  }
+}
+
+void UpdateMacTrayState(bool micMuted, bool speakerMuted, bool connected) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!g_macController) return;
+    NSControlStateValue micState = micMuted ? NSControlStateValueOn : NSControlStateValueOff;
+    NSControlStateValue spkState = speakerMuted ? NSControlStateValueOn : NSControlStateValueOff;
+    g_macController.trayMicItem.state = micState;
+    g_macController.traySpkItem.state = spkState;
+    g_macController.menuMicItem.state = micState;
+    g_macController.menuSpkItem.state = spkState;
+    g_macController.trayStatusItem.title = connected ? @"TuimSpeak · Connected" : @"TuimSpeak · Not Connected";
+  });
+}
+
+void ShowMainWindow(void* nsWindowHandle) {
+  @autoreleasepool {
+    NSWindow* win = (__bridge NSWindow*)nsWindowHandle;
+    if (!win) return;
+    if ([win isMiniaturized]) [win deminiaturize:nil];
+    [win makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+  }
+}
+
+void HideMainWindow(void* nsWindowHandle) {
+  @autoreleasepool {
+    NSWindow* win = (__bridge NSWindow*)nsWindowHandle;
+    if (!win) return;
+    if (([win styleMask] & NSWindowStyleMaskFullScreen) != 0) {
+      [win toggleFullScreen:nil];
+    }
+    [win orderOut:nil];
+  }
+}
+
+void MinimizeMainWindow(void* nsWindowHandle) {
+  @autoreleasepool {
+    NSWindow* win = (__bridge NSWindow*)nsWindowHandle;
+    if (!win) return;
+    [win miniaturize:nil];
+  }
+}
+
+void TeardownMacAppIntegration() {
+  @autoreleasepool {
+    if (!g_macController) return;
+    [[NSAppleEventManager sharedAppleEventManager] removeEventHandlerForEventClass:kCoreEventClass
+                                                                        andEventID:kAEReopenApplication];
+    if (g_macController.statusItem) {
+      [[NSStatusBar systemStatusBar] removeStatusItem:g_macController.statusItem];
+      g_macController.statusItem = nil;
+    }
+    g_macController = nil;
+    g_callbacks = {};
   }
 }
 

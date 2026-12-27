@@ -791,8 +791,6 @@ html, body {
   overflow: hidden;
 }
 .meter-track.large { height: 14px; border-radius: 7px; border: 1px solid var(--border); }
-.meter-noise-floor { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: rgba(255, 149, 0, 0.26); pointer-events: none; }
-.meter-fill-raw { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: rgba(130, 145, 175, 0.30); pointer-events: none; }
 .meter-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: linear-gradient(90deg, var(--green-bright) 0%, #7cd957 65%, var(--amber-bright) 85%, var(--red-bright) 100%); border-radius: inherit; transition: width 50ms linear; }
 .meter-threshold { position: absolute; top: 0; bottom: 0; width: 2px; left: 15%; background: var(--text); box-shadow: 0 0 3px rgba(0, 0, 0, 0.45); pointer-events: none; }
 
@@ -817,14 +815,16 @@ html, body {
 }
 
 .empty-icon {
-  width: 52px;
-  height: 52px;
-  border-radius: 13px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  width: 76px;
+  height: 76px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.empty-icon img {
+  width: 76px;
+  height: 76px;
+  display: block;
 }
 
 .empty-box h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.015em; }
