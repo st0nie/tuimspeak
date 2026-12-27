@@ -1473,9 +1473,28 @@ function init(): void {
     input.value = "";
   });
 
-  document.addEventListener("click", (e) => {
-    if (!(e.target as HTMLElement).closest("#context-menu")) closeContextMenu();
+  document.addEventListener(
+    "mousedown",
+    (e) => {
+      const menu = $("context-menu");
+      if (menu.classList.contains("hidden")) return;
+      if (!(e.target as HTMLElement | null)?.closest("#context-menu")) {
+        closeContextMenu();
+      }
+    },
+    true,
+  );
+  document.addEventListener("contextmenu", (e) => {
+    const target = e.target as HTMLElement | null;
+    if (!target?.closest("#context-menu")) {
+      // Suppress default browser context menu on non-input regions and dismiss stale custom menu
+      if (!target?.matches("input, textarea")) {
+        e.preventDefault();
+        closeContextMenu();
+      }
+    }
   });
+  window.addEventListener("blur", () => closeContextMenu());
   $("modal-backdrop").addEventListener("mousedown", (e) => {
     if (e.target === $("modal-backdrop")) closeModal();
   });
