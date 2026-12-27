@@ -60,9 +60,17 @@ export function rmsToDb(rms: number): number {
   return Math.max(-60, Math.min(0, 20 * Math.log10(rms)));
 }
 
-export function rmsToMeterPct(rms: number): number {
-  const db = rmsToDb(rms);
+export function dbToRms(db: number): number {
+  const clamped = Math.max(-60, Math.min(0, db));
+  return Math.max(0.001, Math.min(1, Math.pow(10, clamped / 20)));
+}
+
+export function dbToMeterPct(db: number): number {
   return Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+}
+
+export function rmsToMeterPct(rms: number): number {
+  return dbToMeterPct(rmsToDb(rms));
 }
 
 export function formatBytes(n: number): string {
@@ -99,19 +107,39 @@ function macSwitch(id: string, checked: boolean): string {
 }
 
 /** Updates only the live Capture Test meter inside Settings without re-rendering form controls. */
-export function updateSettingsVoiceMeter(container: HTMLElement, voice: VoiceTelemetry): void {
+export function updateSettingsVoiceMeter(
+  container: HTMLElement,
+  voice: VoiceTelemetry,
+  options?: { skipThresholdSync?: boolean },
+): void {
   const fill = container.querySelector<HTMLElement>("#cal-fill");
   if (!fill) return;
   const thresh = container.querySelector<HTMLElement>("#cal-threshold");
   const dbEl = container.querySelector<HTMLElement>("#cal-db");
   const gateEl = container.querySelector<HTMLElement>("#cal-gate");
+  const slider = container.querySelector<HTMLInputElement>("#set-vad-threshold");
 
-  fill.style.width = `${rmsToMeterPct(voice.level).toFixed(1)}%`;
-  if (thresh) thresh.style.left = `${rmsToMeterPct(voice.effectiveThreshold).toFixed(1)}%`;
+  const levelPct = rmsToMeterPct(voice.level);
+  fill.dataset.level = String(voice.level);
+  fill.style.width = `${levelPct.toFixed(1)}%`;
+
+  // When actively dragging the threshold slider/bar, compute gate preview from the local slider value
+  // so visual feedback reacts on the exact frame without waiting for backend round-trip.
+  let gateOpen = voice.gateOpen;
+  if (options?.skipThresholdSync && slider) {
+    const localDb = Number(slider.value);
+    if (Number.isFinite(localDb)) {
+      gateOpen = rmsToDb(voice.level) >= localDb;
+    }
+  } else if (thresh) {
+    thresh.style.left = `${rmsToMeterPct(voice.effectiveThreshold).toFixed(1)}%`;
+  }
+
+  fill.classList.toggle("active", gateOpen);
   if (dbEl) dbEl.textContent = `${rmsToDb(voice.level).toFixed(1)} dB`;
   if (gateEl) {
-    gateEl.textContent = voice.gateOpen ? "Voice Detected" : "Silent";
-    gateEl.style.color = voice.gateOpen ? "var(--green)" : "var(--text-muted)";
+    gateEl.textContent = gateOpen ? "Voice Detected" : "Silent";
+    gateEl.style.color = gateOpen ? "var(--green)" : "var(--text-muted)";
   }
 }
 
@@ -713,6 +741,8 @@ function renderSettingsModal(
 
   let bodyHtml = "";
   if (tab === "capture") {
+    const threshDb = rmsToDb(c.vadThreshold);
+    const threshPct = dbToMeterPct(threshDb);
     bodyHtml = `
       <div class="form-row-2">
         <div class="form-row">
@@ -756,36 +786,43 @@ function renderSettingsModal(
         <div class="settings-group-title">Voice Activation &amp; Level Test</div>
         <div class="settings-group" style="padding:12px;display:flex;flex-direction:column;gap:10px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <div>
+            <div style="min-width:0">
               <div class="setting-name" id="cal-gate" style="font-weight:600">Silent</div>
-              <div class="setting-desc">${state.micTesting ? "Testing locally — not transmitting to server · Drag bar to set threshold" : "Click Begin Test to check your microphone and set your activation threshold"}</div>
+              <div class="setting-desc">${state.micTesting ? "Testing locally — not transmitting to server · Drag meter or slider to set threshold" : "Click Begin Test to preview your microphone and align the activation threshold"}</div>
             </div>
-            <div style="display:flex;align-items:center;gap:6px">
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
               <span class="slider-val" id="cal-db">-60.0 dB</span>
               ${micAuth !== "authorized" ? `<button class="btn small danger" id="btn-req-mic">Allow Mic</button>` : ""}
               <button class="btn small ${state.micTesting ? "primary" : ""}" id="btn-mic-test">${state.micTesting ? "Stop Test" : "Begin Test"}</button>
             </div>
           </div>
 
-          <div class="meter-track large" id="cal-meter-track" style="cursor:ew-resize" title="Click or drag to adjust activation threshold">
-            <div class="meter-fill" id="cal-fill"></div>
-            <div class="meter-threshold" id="cal-threshold"></div>
+          <div class="vad-meter-stack">
+            <div class="meter-track large" id="cal-meter-track" style="cursor:ew-resize" title="Click or drag to set voice activation threshold">
+              <div class="meter-fill" id="cal-fill"></div>
+              <div class="meter-threshold" id="cal-threshold" style="left:${threshPct.toFixed(1)}%"></div>
+            </div>
+            <div class="vad-slider-wrap">
+              <input type="range" class="mac-slider" id="set-vad-threshold" min="-60" max="0" step="0.5" value="${threshDb.toFixed(1)}" />
+            </div>
+            <div class="meter-scale">
+              <span>-60 dB</span>
+              <span>-45 dB</span>
+              <span>-30 dB</span>
+              <span>-15 dB</span>
+              <span>0 dB</span>
+            </div>
           </div>
 
-          <div class="form-row-2">
-            <div class="form-row">
-              <label class="form-label"><span>Activation Threshold</span></label>
-              <div class="slider-row">
-                <input type="range" class="mac-slider" id="set-vad-threshold" min="0.002" max="0.25" step="0.002" value="${Math.min(0.25, c.vadThreshold)}" />
-                <span class="slider-val" id="val-vad-threshold">${rmsToDb(c.vadThreshold).toFixed(0)} dB</span>
-              </div>
+          <div class="vad-meta-row">
+            <div class="vad-thresh-badge">
+              <span>Activation Threshold</span>
+              <strong id="val-vad-threshold">${threshDb.toFixed(0)} dB</strong>
             </div>
-            <div class="form-row">
-              <label class="form-label"><span>Release Delay</span></label>
-              <div class="slider-row">
-                <input type="range" class="mac-slider" id="set-vad-hangover" min="0" max="1500" step="25" value="${c.vadHangoverMs}" />
-                <span class="slider-val" id="val-vad-hangover">${c.vadHangoverMs} ms</span>
-              </div>
+            <div class="slider-row" style="flex:1;max-width:250px">
+              <span class="hint-text" style="white-space:nowrap">Release Delay</span>
+              <input type="range" class="mac-slider" id="set-vad-hangover" min="0" max="1500" step="25" value="${c.vadHangoverMs}" />
+              <span class="slider-val" id="val-vad-hangover" style="min-width:46px">${c.vadHangoverMs} ms</span>
             </div>
           </div>
         </div>
@@ -958,7 +995,7 @@ function renderSettingsModal(
   el.innerHTML = `
     ${headerHtml("Preferences")}
     <div class="modal-body no-pad">
-      <div class="md-split" style="grid-template-columns:165px 1fr;max-height:68vh">
+      <div class="md-split settings-split">
         <div class="md-list-col">
           <div class="md-list">
             ${navItems
@@ -993,21 +1030,37 @@ function renderSettingsModal(
   if (tab === "capture") {
     updateSettingsVoiceMeter(el, state.voice);
 
+    const applyThresholdDb = (rawDb: number) => {
+      const db = Math.max(-58, Math.min(-2, Math.round(rawDb * 2) / 2));
+      const rms = Number(dbToRms(db).toFixed(5));
+      const pct = dbToMeterPct(db);
+      const slider = el.querySelector<HTMLInputElement>("#set-vad-threshold");
+      const threshLine = el.querySelector<HTMLElement>("#cal-threshold");
+      const lbl = el.querySelector("#val-vad-threshold");
+      if (slider) slider.value = db.toFixed(1);
+      if (threshLine) threshLine.style.left = `${pct.toFixed(1)}%`;
+      if (lbl) lbl.textContent = `${db.toFixed(0)} dB`;
+      const fillEl = el.querySelector<HTMLElement>("#cal-fill");
+      const liveLevel = Number(fillEl?.dataset.level ?? state.voice.level);
+      updateSettingsVoiceMeter(
+        el,
+        { ...state.voice, level: Number.isFinite(liveLevel) ? liveLevel : state.voice.level, effectiveThreshold: rms },
+        { skipThresholdSync: true },
+      );
+      cb.send("setConfig", { patch: { vadThreshold: rms } });
+    };
+
     el.querySelector("#btn-req-mic")?.addEventListener("click", () => window.tsNative?.requestMicPermission());
     el.querySelector("#btn-mic-test")?.addEventListener("click", () => cb.send("setMicTest", { enabled: !state.micTesting }));
 
     el.querySelector<HTMLElement>("#cal-meter-track")?.addEventListener("mousedown", (e) => {
+      e.preventDefault();
       const track = e.currentTarget as HTMLElement;
       const applyFromX = (clientX: number) => {
         const rect = track.getBoundingClientRect();
-        const pct = Math.max(0.05, Math.min(0.95, (clientX - rect.left) / rect.width));
-        const db = pct * 60 - 60;
-        const rms = Math.max(0.002, Math.min(0.25, Math.pow(10, db / 20)));
-        const slider = el.querySelector<HTMLInputElement>("#set-vad-threshold");
-        const lbl = el.querySelector("#val-vad-threshold");
-        if (slider) slider.value = String(rms);
-        if (lbl) lbl.textContent = `${db.toFixed(0)} dB`;
-        cb.send("setConfig", { patch: { vadThreshold: Number(rms.toFixed(4)) } });
+        if (rect.width <= 0) return;
+        const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        applyThresholdDb(pct * 60 - 60);
       };
       applyFromX(e.clientX);
       const onMove = (ev: MouseEvent) => applyFromX(ev.clientX);
@@ -1032,10 +1085,8 @@ function renderSettingsModal(
       cb.send("setConfig", { patch: { whisperKey: (e.target as HTMLSelectElement).value as HoldKey } }),
     );
     el.querySelector<HTMLInputElement>("#set-vad-threshold")?.addEventListener("input", (e) => {
-      const v = Number((e.target as HTMLInputElement).value);
-      const lbl = el.querySelector("#val-vad-threshold");
-      if (lbl) lbl.textContent = `${rmsToDb(v).toFixed(0)} dB`;
-      cb.send("setConfig", { patch: { vadThreshold: v } });
+      const db = Number((e.target as HTMLInputElement).value);
+      applyThresholdDb(db);
     });
     el.querySelector<HTMLInputElement>("#set-vad-hangover")?.addEventListener("input", (e) => {
       const v = Number((e.target as HTMLInputElement).value);

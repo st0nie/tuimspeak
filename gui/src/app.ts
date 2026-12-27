@@ -55,6 +55,8 @@ let clientDrag: {
   ghostEl: HTMLElement | null;
 } | null = null;
 let lastChatKey = "";
+let lastModalRenderKey = "";
+let lastModalViewId = "";
 /** True while the user is actively dragging a range slider, meter bar, splitter, or client row. */
 let activePointerDrag = false;
 let pendingRenderAfterDrag = false;
@@ -87,6 +89,43 @@ function openModal(modal: ModalSpec): void {
   renderCurrentModal();
 }
 
+function modalViewId(modal: ModalSpec): string {
+  if (modal.kind === "settings") return `settings:${modal.tab ?? "capture"}`;
+  if (modal.kind === "bookmarks") return `bookmarks:${modal.selected ?? 0}`;
+  if (modal.kind === "identities") return `identities:${modal.selected ?? ""}`;
+  return modal.kind;
+}
+
+function modalStateKey(modal: ModalSpec, s: AppViewState): string | null {
+  if (modal.kind === "settings") {
+    return JSON.stringify({
+      tab: modal.tab ?? "capture",
+      config: s.config,
+      micTesting: s.micTesting,
+      audio: s.audio,
+      identities: s.identities,
+      micAuthStatus,
+    });
+  }
+  if (modal.kind === "bookmarks") {
+    return JSON.stringify({
+      selected: modal.selected ?? 0,
+      bookmarks: s.bookmarks,
+      identities: s.identities,
+      defaultNickname: s.config.nickname,
+      hasSession: s.sessionIds.length > 0,
+    });
+  }
+  if (modal.kind === "identities") {
+    return JSON.stringify({
+      selected: modal.selected ?? "",
+      identities: s.identities,
+      defaultIdentity: s.config.defaultIdentity,
+    });
+  }
+  return null;
+}
+
 function closeModal(): void {
   if (currentModal?.kind === "settings" && state?.micTesting) {
     send("setMicTest", { enabled: false });
@@ -95,19 +134,42 @@ function closeModal(): void {
     send("closeFiles", { sessionId: currentModal.sessionId });
   }
   currentModal = null;
+  lastModalRenderKey = "";
+  lastModalViewId = "";
   $("modal-backdrop").classList.add("hidden");
   $("modal-window").innerHTML = "";
 }
 
-function renderCurrentModal(): void {
+function renderCurrentModal(force = true): void {
   const backdrop = $("modal-backdrop");
   const win = $("modal-window");
   if (!currentModal || !state) {
     backdrop.classList.add("hidden");
     return;
   }
+  const nextKey = modalStateKey(currentModal, state);
+  if (!force && nextKey !== null && nextKey === lastModalRenderKey) {
+    return;
+  }
+  const nextViewId = modalViewId(currentModal);
+  const preserveScroll = nextViewId === lastModalViewId;
+  const savedDetailScroll = preserveScroll ? (win.querySelector<HTMLElement>(".md-detail-col")?.scrollTop ?? 0) : 0;
+  const savedListScroll = preserveScroll ? (win.querySelector<HTMLElement>(".md-list")?.scrollTop ?? 0) : 0;
+  const savedBodyScroll = preserveScroll ? (win.querySelector<HTMLElement>(".modal-body")?.scrollTop ?? 0) : 0;
+
   backdrop.classList.remove("hidden");
   renderModal(win, currentModal, state, dialogCallbacks);
+  lastModalViewId = nextViewId;
+  lastModalRenderKey = nextKey ?? "";
+
+  if (preserveScroll) {
+    const detail = win.querySelector<HTMLElement>(".md-detail-col");
+    if (detail) detail.scrollTop = savedDetailScroll;
+    const list = win.querySelector<HTMLElement>(".md-list");
+    if (list) list.scrollTop = savedListScroll;
+    const body = win.querySelector<HTMLElement>(".modal-body");
+    if (body) body.scrollTop = savedBodyScroll;
+  }
 }
 
 // ---- Context Menus ----
@@ -466,7 +528,7 @@ function updateVoiceMeters(voice: VoiceTelemetry): void {
   threshold.style.left = `${rmsToMeterPct(voice.effectiveThreshold).toFixed(1)}%`;
 
   if (currentModal?.kind === "settings") {
-    updateSettingsVoiceMeter($("modal-window"), voice);
+    updateSettingsVoiceMeter($("modal-window"), voice, { skipThresholdSync: activePointerDrag });
   }
 }
 
@@ -1190,7 +1252,7 @@ function renderAll(): void {
       reactiveModals.has(currentModal.kind) ||
       ((currentModal.kind === "settings" || currentModal.kind === "bookmarks") && !typingInInput)
     ) {
-      renderCurrentModal();
+      renderCurrentModal(false);
     }
   }
 }
