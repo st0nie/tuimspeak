@@ -1485,13 +1485,11 @@ function init(): void {
     true,
   );
   document.addEventListener("contextmenu", (e) => {
+    if (e.defaultPrevented) return;
     const target = e.target as HTMLElement | null;
-    if (!target?.closest("#context-menu")) {
-      // Suppress default browser context menu on non-input regions and dismiss stale custom menu
-      if (!target?.matches("input, textarea")) {
-        e.preventDefault();
-        closeContextMenu();
-      }
+    if (!target?.closest("#context-menu") && !target?.matches("input, textarea")) {
+      e.preventDefault();
+      closeContextMenu();
     }
   });
   window.addEventListener("blur", () => closeContextMenu());
