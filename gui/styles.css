@@ -170,7 +170,6 @@ html, body {
   display: flex;
   align-items: center;
   gap: 2px;
-  app-region: no-drag;
 }
 
 .tb-sep {
@@ -180,7 +179,7 @@ html, body {
   margin: 0 6px;
 }
 
-.tb-spacer { flex: 1; }
+.tb-spacer { flex: 1; height: 100%; }
 
 .tb-icon, .tb-icon-toggle, .tb-btn {
   display: inline-flex;
@@ -236,6 +235,7 @@ html, body {
   align-items: stretch;
   background: var(--tabbar-bg);
   border-bottom: 1px solid var(--border);
+  app-region: drag;
 }
 
 .server-tabs {
@@ -258,6 +258,7 @@ html, body {
   cursor: pointer;
   border-right: 1px solid var(--border);
   white-space: nowrap;
+  app-region: no-drag;
 }
 
 .server-tab:hover { background: var(--hover-bg); color: var(--text); }
@@ -283,6 +284,7 @@ html, body {
   font-size: 15px;
   line-height: 1;
   cursor: pointer;
+  app-region: no-drag;
 }
 .tab-add-btn:hover { background: var(--hover-bg); color: var(--text); }
 
@@ -521,6 +523,26 @@ html, body {
 .tree-row:hover { background: var(--hover-bg); }
 .tree-row.selected { background: var(--active-row); }
 .tree-row.drag-over { outline: 1.5px solid var(--accent); background: var(--accent-soft); }
+.tree-row.drag-source { opacity: 0.45; }
+
+.drag-ghost {
+  position: fixed;
+  z-index: 900;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--modal-bg);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.drag-ghost .drag-arrow { color: var(--accent); font-weight: 700; }
 .tree-row.server-row { font-weight: 600; margin-bottom: 2px; }
 .tree-row.channel-row { font-weight: 500; }
 .tree-row.channel-row.own-channel .tree-name { color: var(--accent); font-weight: 600; }

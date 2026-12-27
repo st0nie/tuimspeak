@@ -41,8 +41,21 @@ const SVG_WHISPER = `<svg width="11" height="11" viewBox="0 0 16 16" fill="none"
 let state: AppViewState | null = null;
 let currentModal: ModalSpec | null = null;
 let micAuthStatus = window.tsNative?.micPermissionStatus() ?? "authorized";
-let draggingClientId: number | null = null;
+let clientDrag: {
+  sessionId: string;
+  clientId: number;
+  clientName: string;
+  sourceChannelId: number;
+  startX: number;
+  startY: number;
+  active: boolean;
+  targetChannelId: number | null;
+  ghostEl: HTMLElement | null;
+} | null = null;
 let lastChatKey = "";
+/** True while the user is actively dragging a range slider, meter bar, splitter, or client row. */
+let activePointerDrag = false;
+let pendingRenderAfterDrag = false;
 
 function send(cmd: string, args: Record<string, unknown> = {}): void {
   window.tsNative?.send(cmd, JSON.stringify(args));
@@ -600,7 +613,7 @@ function renderTree(s: AppViewState, sess: SessionViewState | undefined): void {
       if (vol !== undefined && vol !== 1) badges.push(`<span class="mini-vol">${Math.round(vol * 100)}%</span>`);
 
       return `
-        <div class="tree-row client-row ${selected ? "selected" : ""}" data-row="client" data-clid="${c.id}" draggable="true" style="padding-left:${pad}px">
+        <div class="tree-row client-row ${selected ? "selected" : ""} ${clientDrag?.active && clientDrag.clientId === c.id ? "drag-source" : ""}" data-row="client" data-clid="${c.id}" data-cid="${c.channel}" style="padding-left:${pad}px">
           <span class="${orbClasses}"></span>
           <span class="tree-name ${isOwn ? "client-self" : ""}">${esc(c.name)}</span>
           ${badges.length > 0 ? `<span class="mini-badges">${badges.join("")}</span>` : ""}
@@ -633,21 +646,6 @@ function renderTree(s: AppViewState, sess: SessionViewState | undefined): void {
         e.preventDefault();
         if (rowData) openChannelContextMenu(e.clientX, e.clientY, sess, rowData.channel, rowData.hasChildren, rowData.expanded);
       });
-      rowEl.addEventListener("dragover", (e) => {
-        if (draggingClientId === null) return;
-        e.preventDefault();
-        rowEl.classList.add("drag-over");
-      });
-      rowEl.addEventListener("dragleave", () => rowEl.classList.remove("drag-over"));
-      rowEl.addEventListener("drop", (e) => {
-        e.preventDefault();
-        rowEl.classList.remove("drag-over");
-        if (draggingClientId !== null && rowData) {
-          const id = draggingClientId;
-          draggingClientId = null;
-          moveOrAskPassword(sess, id, rowData.channel);
-        }
-      });
     } else if (kind === "client") {
       const clid = Number(rowEl.dataset.clid);
       const client = sess.snapshot?.clients.find((c) => c.id === clid);
@@ -659,12 +657,19 @@ function renderTree(s: AppViewState, sess: SessionViewState | undefined): void {
         e.preventDefault();
         if (client) openClientContextMenu(e.clientX, e.clientY, sess, client);
       });
-      rowEl.addEventListener("dragstart", (e) => {
-        draggingClientId = clid;
-        e.dataTransfer?.setData("text/plain", String(clid));
-      });
-      rowEl.addEventListener("dragend", () => {
-        draggingClientId = null;
+      rowEl.addEventListener("mousedown", (e) => {
+        if (e.button !== 0 || !client) return;
+        clientDrag = {
+          sessionId: sess.id,
+          clientId: clid,
+          clientName: client.name,
+          sourceChannelId: client.channel,
+          startX: e.clientX,
+          startY: e.clientY,
+          active: false,
+          targetChannelId: null,
+          ghostEl: null,
+        };
       });
     }
   });
@@ -986,6 +991,13 @@ function renderToast(s: AppViewState): void {
 
 function renderAll(): void {
   if (!state) return;
+  if (activePointerDrag || clientDrag?.active) {
+    // Never replace DOM innerHTML mid-drag (it destroys <input type="range"> or active drag targets).
+    pendingRenderAfterDrag = true;
+    updateVoiceMeters(state.voice);
+    return;
+  }
+  pendingRenderAfterDrag = false;
   document.documentElement.dataset.theme = state.config.theme;
   renderToolbarAndTabs(state);
   renderToast(state);
@@ -1136,6 +1148,72 @@ function init(): void {
     if (sess) openWhisperContextMenu(e.clientX, e.clientY, sess);
   });
 
+  function clearClientDrag(): void {
+    if (!clientDrag) return;
+    clientDrag.ghostEl?.remove();
+    document.querySelectorAll(".tree-row.drag-over, .tree-row.drag-source").forEach((el) => {
+      el.classList.remove("drag-over", "drag-source");
+    });
+    clientDrag = null;
+  }
+
+  window.addEventListener("mousemove", (e) => {
+    if (!clientDrag) return;
+    const dx = e.clientX - clientDrag.startX;
+    const dy = e.clientY - clientDrag.startY;
+    if (!clientDrag.active) {
+      if (Math.hypot(dx, dy) < 6) return;
+      clientDrag.active = true;
+      const ghost = document.createElement("div");
+      ghost.className = "drag-ghost";
+      document.body.appendChild(ghost);
+      clientDrag.ghostEl = ghost;
+      document
+        .querySelector(`.tree-row.client-row[data-clid="${clientDrag.clientId}"]`)
+        ?.classList.add("drag-source");
+    }
+
+    const ghost = clientDrag.ghostEl!;
+    ghost.style.left = `${e.clientX + 14}px`;
+    ghost.style.top = `${e.clientY + 12}px`;
+
+    // Auto-scroll channel tree near top/bottom edge
+    const treeEl = $("channel-tree");
+    const treeRect = treeEl.getBoundingClientRect();
+    if (e.clientX >= treeRect.left && e.clientX <= treeRect.right) {
+      if (e.clientY < treeRect.top + 28) treeEl.scrollTop -= 12;
+      else if (e.clientY > treeRect.bottom - 28) treeEl.scrollTop += 12;
+    }
+
+    // Highlight hovered channel (or parent channel of a hovered client)
+    document.querySelectorAll(".tree-row.drag-over").forEach((el) => el.classList.remove("drag-over"));
+    const under = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+    const row = under?.closest<HTMLElement>(".tree-row[data-cid]");
+    const cid = row ? Number(row.dataset.cid) : null;
+    const sess = state?.sessions[clientDrag.sessionId];
+    const targetCh = cid !== null ? sess?.snapshot?.channels.find((ch) => ch.id === cid) : undefined;
+
+    if (targetCh && targetCh.id !== clientDrag.sourceChannelId) {
+      clientDrag.targetChannelId = targetCh.id;
+      document.querySelector(`.tree-row.channel-row[data-cid="${targetCh.id}"]`)?.classList.add("drag-over");
+      ghost.innerHTML = `<span>${esc(clientDrag.clientName)}</span><span class="drag-arrow">→</span><span>${esc(targetCh.name)}</span>`;
+    } else {
+      clientDrag.targetChannelId = null;
+      ghost.textContent = clientDrag.clientName;
+    }
+  });
+
+  window.addEventListener(
+    "mousedown",
+    (e) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input[type='range'], #cal-meter-track, .v-splitter, .h-splitter")) {
+        activePointerDrag = true;
+      }
+    },
+    true,
+  );
+
   window.addEventListener("mouseup", () => {
     if (talkPressed) {
       talkPressed = false;
@@ -1144,6 +1222,36 @@ function init(): void {
     if (whisperPressed) {
       whisperPressed = false;
       send("whisperButtonRelease");
+    }
+    const hadClientDrag = Boolean(clientDrag?.active);
+    if (clientDrag) {
+      const drag = clientDrag;
+      clearClientDrag();
+      if (drag.active && drag.targetChannelId !== null && drag.targetChannelId !== drag.sourceChannelId) {
+        const sess = state?.sessions[drag.sessionId];
+        const ch = sess?.snapshot?.channels.find((c) => c.id === drag.targetChannelId);
+        if (sess && ch) {
+          if (drag.clientId === sess.snapshot?.ownClientId) {
+            joinOrAskPassword(sess, ch);
+          } else {
+            moveOrAskPassword(sess, drag.clientId, ch);
+          }
+        }
+      }
+    }
+    if (activePointerDrag || hadClientDrag) {
+      activePointerDrag = false;
+      if (pendingRenderAfterDrag) {
+        renderAll();
+      }
+    }
+  });
+
+  window.addEventListener("blur", () => {
+    clearClientDrag();
+    if (activePointerDrag) {
+      activePointerDrag = false;
+      if (pendingRenderAfterDrag) renderAll();
     }
   });
 
