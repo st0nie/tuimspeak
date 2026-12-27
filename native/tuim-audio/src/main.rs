@@ -117,6 +117,7 @@ struct App {
 }
 
 fn main() {
+    vpio_mac::register_app_process();
     let (tx, rx) = mpsc::channel::<Out>();
 
     // One writer thread owns stdout, so capture frames and events never interleave mid-frame.

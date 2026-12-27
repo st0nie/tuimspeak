@@ -135,6 +135,19 @@ extern "C" {
     ) -> OSStatus;
 }
 
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {
+    fn NSApplicationLoad() -> bool;
+}
+
+/// Checks this LSUIElement helper bundle in with LaunchServices so macOS Control Center
+/// resolves the TuimSpeak app icon for the microphone privacy indicator.
+pub fn register_app_process() {
+    unsafe {
+        NSApplicationLoad();
+    }
+}
+
 fn check(status: OSStatus, step: &str) -> Result<()> {
     if status == 0 {
         Ok(())
