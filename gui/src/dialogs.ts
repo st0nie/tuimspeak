@@ -22,7 +22,7 @@ export type ModalSpec =
   | { kind: "settings"; tab?: SettingsTab }
   | { kind: "help" }
   | { kind: "away" }
-  | { kind: "channelPassword"; sessionId: string; channelId: number; name: string; moveClientId?: number }
+  | { kind: "channelPassword"; sessionId: string; channelId: number; name: string; moveClientId?: number; moveClientIds?: number[] }
   | { kind: "serverPassword"; sessionId: string; address: string }
   | { kind: "volume"; sessionId: string; clientId: number }
   | { kind: "kick"; sessionId: string; clientId: number; from: "channel" | "server" }
@@ -36,7 +36,7 @@ export type ModalSpec =
   | { kind: "editServer"; sessionId: string }
   | { kind: "queryLogin"; sessionId: string }
   | { kind: "files"; sessionId: string; channelId: number }
-  | { kind: "movePicker"; sessionId: string; clientId: number }
+  | { kind: "movePicker"; sessionId: string; clientId?: number; clientIds?: number[] }
   | { kind: "prompt"; title: string; label: string; initial?: string; placeholder?: string; mask?: boolean; submitLabel: string; onSubmit: (val: string) => void }
   | { kind: "confirm"; title: string; message: string; confirmLabel: string; danger?: boolean; onConfirm: () => void };
 
@@ -1131,7 +1131,7 @@ function renderHelpModal(el: HTMLElement, cb: DialogCallbacks): void {
     ["Double-click channel", "Join channel"],
     ["Double-click user", "Open private chat"],
     ["Right-click row", "Context menu (volume, whisper, poke, moderation, files)"],
-    ["Drag user → channel", "Move user into channel"],
+    ["Drag user(s) → channel", "Move single or multi-selected users (⌘+Click / ⇧+Click) into channel"],
     ["Ctrl+X / Ctrl+D", "Mute Microphone / Mute Speakers"],
     ["PTT / Whisper key", "Hold to talk / whisper (F9 / F8 default)"],
   ];
@@ -1227,8 +1227,10 @@ function renderChannelPasswordModal(
   modal: Extract<ModalSpec, { kind: "channelPassword" }>,
   cb: DialogCallbacks,
 ): void {
+  const moveIds = modal.moveClientIds ?? (modal.moveClientId !== undefined ? [modal.moveClientId] : []);
+  const isMove = moveIds.length > 0;
   el.innerHTML = `
-    ${headerHtml(`${modal.moveClientId !== undefined ? "Move into" : "Join"} ${modal.name || "Channel"}`)}
+    ${headerHtml(`${isMove ? `Move${moveIds.length > 1 ? ` ${moveIds.length} Clients` : ""} into` : "Join"} ${modal.name || "Channel"}`)}
     <form class="modal-body" id="pw-form">
       <div class="form-row">
         <label class="form-label">Channel Password</label>
@@ -1237,7 +1239,7 @@ function renderChannelPasswordModal(
     </form>
     <div class="modal-footer">
       <button type="button" class="btn" id="pw-cancel">Cancel</button>
-      <button type="submit" form="pw-form" class="btn primary">${modal.moveClientId !== undefined ? "Move" : "Join"}</button>
+      <button type="submit" form="pw-form" class="btn primary">${isMove ? "Move" : "Join"}</button>
     </div>
   `;
   const cancel = () => {
@@ -1249,8 +1251,10 @@ function renderChannelPasswordModal(
   el.querySelector<HTMLFormElement>("#pw-form")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const pw = String(new FormData(e.currentTarget as HTMLFormElement).get("pw") ?? "");
-    if (modal.moveClientId !== undefined) {
-      cb.send("moveClient", { sessionId: modal.sessionId, clientId: modal.moveClientId, channelId: modal.channelId, password: pw });
+    if (isMove) {
+      for (const cid of moveIds) {
+        cb.send("moveClient", { sessionId: modal.sessionId, clientId: cid, channelId: modal.channelId, password: pw });
+      }
     } else {
       cb.send("joinChannel", { sessionId: modal.sessionId, channelId: modal.channelId, password: pw });
     }
@@ -1873,14 +1877,18 @@ function renderMovePickerModal(
   sess: SessionViewState | undefined,
   cb: DialogCallbacks,
 ): void {
-  const client = sess?.snapshot?.clients.find((c) => c.id === modal.clientId);
-  if (!sess || !client) return cb.closeModal();
+  const targetIds = modal.clientIds ?? (modal.clientId !== undefined ? [modal.clientId] : []);
+  const clients = targetIds
+    .map((id) => sess?.snapshot?.clients.find((c) => c.id === id))
+    .filter((c): c is ClientInfo => Boolean(c));
+  if (!sess || clients.length === 0) return cb.closeModal();
+  const titleLabel = clients.length === 1 ? clients[0]!.name : `${clients.length} Clients`;
   const channels: { channel: ChannelInfo; depth: number }[] = sess.tree
     .filter((r): r is Extract<typeof r, { kind: "channel" }> => r.kind === "channel" && !r.spacer)
     .map((r) => ({ channel: r.channel, depth: r.depth }));
 
   el.innerHTML = `
-    ${headerHtml(`Move ${client.name} to Channel`)}
+    ${headerHtml(`Move ${titleLabel} to Channel`)}
     <div class="modal-body">
       <input class="input" id="mp-filter" placeholder="Filter channels..." />
       <div class="list-card" id="mp-list"></div>
@@ -1899,7 +1907,7 @@ function renderMovePickerModal(
         ({ channel, depth }) => `
       <div class="list-item clickable" data-cid="${channel.id}" style="padding-left:${12 + (depth - 1) * 16}px">
         <span>${esc(channel.name)}</span>
-        ${channel.id === client.channel ? `<span class="hint-text">Current</span>` : `<button class="btn small">Move</button>`}
+        ${clients.length === 1 && channel.id === clients[0]!.channel ? `<span class="hint-text">Current</span>` : `<button class="btn small">Move</button>`}
       </div>`,
       )
       .join("");
@@ -1908,10 +1916,14 @@ function renderMovePickerModal(
         const cid = Number(row.dataset.cid);
         const ch = channels.find((x) => x.channel.id === cid)?.channel;
         if (!ch) return;
+        const toMove = clients.filter((c) => c.channel !== ch.id).map((c) => c.id);
+        if (toMove.length === 0) return cb.closeModal();
         if (ch.hasPassword) {
-          cb.openModal({ kind: "channelPassword", sessionId: sess.id, channelId: ch.id, name: ch.name, moveClientId: client.id });
+          cb.openModal({ kind: "channelPassword", sessionId: sess.id, channelId: ch.id, name: ch.name, moveClientIds: toMove });
         } else {
-          cb.send("moveClient", { sessionId: sess.id, clientId: client.id, channelId: ch.id });
+          for (const id of toMove) {
+            cb.send("moveClient", { sessionId: sess.id, clientId: id, channelId: ch.id });
+          }
           cb.closeModal();
         }
       }),

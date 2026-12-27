@@ -543,6 +543,19 @@ html, body {
   white-space: nowrap;
 }
 .drag-ghost .drag-arrow { color: var(--accent); font-weight: 700; }
+.drag-ghost .drag-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+}
 .tree-row.server-row { font-weight: 600; margin-bottom: 2px; }
 .tree-row.channel-row { font-weight: 500; }
 .tree-row.channel-row.own-channel .tree-name { color: var(--accent); font-weight: 600; }

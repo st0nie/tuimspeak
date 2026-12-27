@@ -41,11 +41,13 @@ const SVG_WHISPER = `<svg width="11" height="11" viewBox="0 0 16 16" fill="none"
 let state: AppViewState | null = null;
 let currentModal: ModalSpec | null = null;
 let micAuthStatus = window.tsNative?.micPermissionStatus() ?? "authorized";
+let selectedSessionId: string | null = null;
+let selectedClientIds = new Set<number>();
+let lastSelectedClientId: number | null = null;
 let clientDrag: {
   sessionId: string;
-  clientId: number;
-  clientName: string;
-  sourceChannelId: number;
+  clientIds: number[];
+  label: string;
   startX: number;
   startY: number;
   active: boolean;
@@ -152,11 +154,65 @@ function joinOrAskPassword(sess: SessionViewState, channel: ChannelInfo): void {
 }
 
 function moveOrAskPassword(sess: SessionViewState, clientId: number, channel: ChannelInfo): void {
-  if (channel.hasPassword) {
-    openModal({ kind: "channelPassword", sessionId: sess.id, channelId: channel.id, name: channel.name, moveClientId: clientId });
-  } else {
-    send("moveClient", { sessionId: sess.id, clientId, channelId: channel.id });
+  moveManyOrAskPassword(sess, [clientId], channel);
+}
+
+function moveManyOrAskPassword(sess: SessionViewState, clientIds: number[], channel: ChannelInfo): void {
+  const ownId = sess.snapshot?.ownClientId;
+  const toMove = clientIds.filter((id) => {
+    const c = sess.snapshot?.clients.find((x) => x.id === id);
+    return c && c.channel !== channel.id;
+  });
+  if (toMove.length === 0) return;
+  if (toMove.length === 1 && toMove[0] === ownId) {
+    joinOrAskPassword(sess, channel);
+    return;
   }
+  if (channel.hasPassword) {
+    openModal({ kind: "channelPassword", sessionId: sess.id, channelId: channel.id, name: channel.name, moveClientIds: toMove });
+  } else {
+    for (const id of toMove) {
+      if (id === ownId) send("joinChannel", { sessionId: sess.id, channelId: channel.id });
+      else send("moveClient", { sessionId: sess.id, clientId: id, channelId: channel.id });
+    }
+  }
+}
+
+function openMultiClientContextMenu(x: number, y: number, sess: SessionViewState, ids: number[]): void {
+  const ownChannel = sess.snapshot?.clients.find((c) => c.id === sess.snapshot?.ownClientId)?.channel;
+  const ownCh = sess.snapshot?.channels.find((c) => c.id === ownChannel);
+  showContextMenu(x, y, `${ids.length} Clients Selected`, [
+    {
+      label: `Move ${ids.length} Clients to My Channel`,
+      disabled: !ownCh,
+      action: () => {
+        if (ownCh) moveManyOrAskPassword(sess, ids, ownCh);
+      },
+    },
+    {
+      label: `Move ${ids.length} Clients to Channel…`,
+      action: () => openModal({ kind: "movePicker", sessionId: sess.id, clientIds: ids }),
+    },
+    { sep: true },
+    {
+      label: `Add ${ids.length} Clients to Whisper List`,
+      action: () => {
+        for (const id of ids) {
+          if (!sess.whisperTargets.clients.includes(id)) {
+            send("toggleWhisperTarget", { sessionId: sess.id, kind: "client", id });
+          }
+        }
+      },
+    },
+    { sep: true },
+    {
+      label: "Clear Selection",
+      action: () => {
+        selectedClientIds.clear();
+        renderAll();
+      },
+    },
+  ]);
 }
 
 function openBookmarksQuickMenu(x: number, y: number): void {
@@ -554,6 +610,17 @@ function renderTree(s: AppViewState, sess: SessionViewState | undefined): void {
   const ownChannelId = sess.snapshot.clients.find((c) => c.id === ownId)?.channel;
   const sel = sess.selection;
 
+  if (selectedSessionId !== sess.id) {
+    selectedSessionId = sess.id;
+    selectedClientIds.clear();
+    lastSelectedClientId = null;
+  } else {
+    const present = new Set(sess.snapshot.clients.map((c) => c.id));
+    for (const id of selectedClientIds) {
+      if (!present.has(id)) selectedClientIds.delete(id);
+    }
+  }
+
   treeEl.innerHTML = sess.tree
     .map((row) => {
       if (row.kind === "server") {
@@ -591,7 +658,7 @@ function renderTree(s: AppViewState, sess: SessionViewState | undefined): void {
 
       const c = row.client;
       const isOwn = c.id === ownId;
-      const selected = sel?.kind === "client" && sel.id === c.id;
+      const selected = selectedClientIds.has(c.id) || (selectedClientIds.size === 0 && sel?.kind === "client" && sel.id === c.id);
       const talking = isOwn ? sess.selfTalking : talkSet.has(c.id);
       const whispering = whisperSet.has(c.id);
       const muted = c.inputMuted || c.outputMuted || !c.inputHardwareEnabled;
@@ -613,7 +680,7 @@ function renderTree(s: AppViewState, sess: SessionViewState | undefined): void {
       if (vol !== undefined && vol !== 1) badges.push(`<span class="mini-vol">${Math.round(vol * 100)}%</span>`);
 
       return `
-        <div class="tree-row client-row ${selected ? "selected" : ""} ${clientDrag?.active && clientDrag.clientId === c.id ? "drag-source" : ""}" data-row="client" data-clid="${c.id}" data-cid="${c.channel}" style="padding-left:${pad}px">
+        <div class="tree-row client-row ${selected ? "selected" : ""} ${clientDrag?.active && clientDrag.clientIds.includes(c.id) ? "drag-source" : ""}" data-row="client" data-clid="${c.id}" data-cid="${c.channel}" style="padding-left:${pad}px">
           <span class="${orbClasses}"></span>
           <span class="tree-name ${isOwn ? "client-self" : ""}">${esc(c.name)}</span>
           ${badges.length > 0 ? `<span class="mini-badges">${badges.join("")}</span>` : ""}
@@ -621,10 +688,17 @@ function renderTree(s: AppViewState, sess: SessionViewState | undefined): void {
     })
     .join("");
 
+  const visibleClientIds = sess.tree
+    .filter((r): r is Extract<typeof r, { kind: "client" }> => r.kind === "client")
+    .map((r) => r.client.id);
+
   treeEl.querySelectorAll<HTMLElement>("[data-row]").forEach((rowEl) => {
     const kind = rowEl.dataset.row;
     if (kind === "server") {
-      rowEl.addEventListener("click", () => send("select", { sessionId: sess.id, selection: { kind: "server" } }));
+      rowEl.addEventListener("click", () => {
+        selectedClientIds.clear();
+        send("select", { sessionId: sess.id, selection: { kind: "server" } });
+      });
       rowEl.addEventListener("contextmenu", (e) => {
         e.preventDefault();
         openServerContextMenu(e.clientX, e.clientY, sess);
@@ -637,6 +711,7 @@ function renderTree(s: AppViewState, sess: SessionViewState | undefined): void {
           if (rowData?.hasChildren) send("toggleCollapsed", { sessionId: sess.id, channelId: cid });
           return;
         }
+        selectedClientIds.clear();
         send("select", { sessionId: sess.id, selection: { kind: "channel", id: cid } });
       });
       rowEl.addEventListener("dblclick", () => {
@@ -649,21 +724,54 @@ function renderTree(s: AppViewState, sess: SessionViewState | undefined): void {
     } else if (kind === "client") {
       const clid = Number(rowEl.dataset.clid);
       const client = sess.snapshot?.clients.find((c) => c.id === clid);
-      rowEl.addEventListener("click", () => send("select", { sessionId: sess.id, selection: { kind: "client", id: clid } }));
+      rowEl.addEventListener("click", (e) => {
+        if (e.shiftKey && lastSelectedClientId !== null) {
+          const a = visibleClientIds.indexOf(lastSelectedClientId);
+          const b = visibleClientIds.indexOf(clid);
+          if (a >= 0 && b >= 0) {
+            const [lo, hi] = a < b ? [a, b] : [b, a];
+            if (!(e.metaKey || e.ctrlKey)) selectedClientIds.clear();
+            for (let i = lo; i <= hi; i++) selectedClientIds.add(visibleClientIds[i]!);
+          } else {
+            selectedClientIds.add(clid);
+          }
+          renderTree(s, sess);
+          return;
+        }
+        if (e.metaKey || e.ctrlKey) {
+          if (selectedClientIds.size === 0 && sel?.kind === "client") {
+            selectedClientIds.add(sel.id);
+          }
+          if (selectedClientIds.has(clid)) selectedClientIds.delete(clid);
+          else selectedClientIds.add(clid);
+          lastSelectedClientId = clid;
+          renderTree(s, sess);
+          return;
+        }
+        selectedClientIds = new Set([clid]);
+        lastSelectedClientId = clid;
+        send("select", { sessionId: sess.id, selection: { kind: "client", id: clid } });
+      });
       rowEl.addEventListener("dblclick", () => {
         if (client && client.id !== ownId) send("openPrivateChat", { sessionId: sess.id, clientId: clid });
       });
       rowEl.addEventListener("contextmenu", (e) => {
         e.preventDefault();
-        if (client) openClientContextMenu(e.clientX, e.clientY, sess, client);
+        if (!client) return;
+        if (selectedClientIds.size > 1 && selectedClientIds.has(clid)) {
+          openMultiClientContextMenu(e.clientX, e.clientY, sess, [...selectedClientIds]);
+        } else {
+          openClientContextMenu(e.clientX, e.clientY, sess, client);
+        }
       });
       rowEl.addEventListener("mousedown", (e) => {
-        if (e.button !== 0 || !client) return;
+        if (e.button !== 0 || !client || e.metaKey || e.ctrlKey || e.shiftKey) return;
+        const ids = selectedClientIds.size > 1 && selectedClientIds.has(clid) ? [...selectedClientIds] : [clid];
+        const label = ids.length > 1 ? `${ids.length} clients` : client.name;
         clientDrag = {
           sessionId: sess.id,
-          clientId: clid,
-          clientName: client.name,
-          sourceChannelId: client.channel,
+          clientIds: ids,
+          label,
           startX: e.clientX,
           startY: e.clientY,
           active: false,
@@ -1168,9 +1276,9 @@ function init(): void {
       ghost.className = "drag-ghost";
       document.body.appendChild(ghost);
       clientDrag.ghostEl = ghost;
-      document
-        .querySelector(`.tree-row.client-row[data-clid="${clientDrag.clientId}"]`)
-        ?.classList.add("drag-source");
+      for (const id of clientDrag.clientIds) {
+        document.querySelector(`.tree-row.client-row[data-clid="${id}"]`)?.classList.add("drag-source");
+      }
     }
 
     const ghost = clientDrag.ghostEl!;
@@ -1192,14 +1300,18 @@ function init(): void {
     const cid = row ? Number(row.dataset.cid) : null;
     const sess = state?.sessions[clientDrag.sessionId];
     const targetCh = cid !== null ? sess?.snapshot?.channels.find((ch) => ch.id === cid) : undefined;
+    const hasMovable =
+      targetCh &&
+      clientDrag.clientIds.some((id) => sess?.snapshot?.clients.find((c) => c.id === id)?.channel !== targetCh.id);
 
-    if (targetCh && targetCh.id !== clientDrag.sourceChannelId) {
+    const badge = clientDrag.clientIds.length > 1 ? `<span class="drag-count">${clientDrag.clientIds.length}</span>` : "";
+    if (targetCh && hasMovable) {
       clientDrag.targetChannelId = targetCh.id;
       document.querySelector(`.tree-row.channel-row[data-cid="${targetCh.id}"]`)?.classList.add("drag-over");
-      ghost.innerHTML = `<span>${esc(clientDrag.clientName)}</span><span class="drag-arrow">→</span><span>${esc(targetCh.name)}</span>`;
+      ghost.innerHTML = `${badge}<span>${esc(clientDrag.label)}</span><span class="drag-arrow">→</span><span>${esc(targetCh.name)}</span>`;
     } else {
       clientDrag.targetChannelId = null;
-      ghost.textContent = clientDrag.clientName;
+      ghost.innerHTML = `${badge}<span>${esc(clientDrag.label)}</span>`;
     }
   });
 
@@ -1227,15 +1339,11 @@ function init(): void {
     if (clientDrag) {
       const drag = clientDrag;
       clearClientDrag();
-      if (drag.active && drag.targetChannelId !== null && drag.targetChannelId !== drag.sourceChannelId) {
+      if (drag.active && drag.targetChannelId !== null) {
         const sess = state?.sessions[drag.sessionId];
         const ch = sess?.snapshot?.channels.find((c) => c.id === drag.targetChannelId);
         if (sess && ch) {
-          if (drag.clientId === sess.snapshot?.ownClientId) {
-            joinOrAskPassword(sess, ch);
-          } else {
-            moveOrAskPassword(sess, drag.clientId, ch);
-          }
+          moveManyOrAskPassword(sess, drag.clientIds, ch);
         }
       }
     }
@@ -1286,6 +1394,10 @@ function init(): void {
     if (e.key === "Escape") {
       closeContextMenu();
       if (currentModal) closeModal();
+      else if (selectedClientIds.size > 1) {
+        selectedClientIds.clear();
+        renderAll();
+      }
     } else if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "t") {
       send("toggleTalk");
     } else if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "x") {
