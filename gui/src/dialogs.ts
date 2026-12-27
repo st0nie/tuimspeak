@@ -114,20 +114,20 @@ export function updateSettingsVoiceMeter(
 ): void {
   const fill = container.querySelector<HTMLElement>("#cal-fill");
   if (!fill) return;
+  const wrap = container.querySelector<HTMLElement>("#cal-meter-track");
   const thresh = container.querySelector<HTMLElement>("#cal-threshold");
   const dbEl = container.querySelector<HTMLElement>("#cal-db");
   const gateEl = container.querySelector<HTMLElement>("#cal-gate");
-  const slider = container.querySelector<HTMLInputElement>("#set-vad-threshold");
 
   const levelPct = rmsToMeterPct(voice.level);
   fill.dataset.level = String(voice.level);
   fill.style.width = `${levelPct.toFixed(1)}%`;
 
-  // When actively dragging the threshold slider/bar, compute gate preview from the local slider value
+  // When actively dragging the threshold handle, compute gate preview from the local handle value
   // so visual feedback reacts on the exact frame without waiting for backend round-trip.
   let gateOpen = voice.gateOpen;
-  if (options?.skipThresholdSync && slider) {
-    const localDb = Number(slider.value);
+  if (options?.skipThresholdSync && wrap?.dataset.thresholdDb) {
+    const localDb = Number(wrap.dataset.thresholdDb);
     if (Number.isFinite(localDb)) {
       gateOpen = rmsToDb(voice.level) >= localDb;
     }
@@ -798,12 +798,24 @@ function renderSettingsModal(
           </div>
 
           <div class="vad-meter-stack">
-            <div class="meter-track large" id="cal-meter-track" style="cursor:ew-resize" title="Click or drag to set voice activation threshold">
-              <div class="meter-fill" id="cal-fill"></div>
-              <div class="meter-threshold" id="cal-threshold" style="left:${threshPct.toFixed(1)}%"></div>
-            </div>
-            <div class="vad-slider-wrap">
-              <input type="range" class="mac-slider" id="set-vad-threshold" min="-60" max="0" step="0.5" value="${threshDb.toFixed(1)}" />
+            <div
+              class="vad-meter-wrap"
+              id="cal-meter-track"
+              tabindex="0"
+              role="slider"
+              aria-label="Voice Activation Threshold"
+              aria-valuemin="-60"
+              aria-valuemax="0"
+              aria-valuenow="${threshDb.toFixed(0)}"
+              data-threshold-db="${threshDb.toFixed(1)}"
+              title="Drag handle to set voice activation threshold"
+            >
+              <div class="meter-track large">
+                <div class="meter-fill" id="cal-fill"></div>
+              </div>
+              <div class="meter-threshold" id="cal-threshold" style="left:${threshPct.toFixed(1)}%">
+                <div class="vad-thumb"></div>
+              </div>
             </div>
             <div class="meter-scale">
               <span>-60 dB</span>
@@ -819,10 +831,10 @@ function renderSettingsModal(
               <span>Activation Threshold</span>
               <strong id="val-vad-threshold">${threshDb.toFixed(0)} dB</strong>
             </div>
-            <div class="slider-row" style="flex:1;max-width:250px">
+            <div class="vad-delay-row">
               <span class="hint-text" style="white-space:nowrap">Release Delay</span>
               <input type="range" class="mac-slider" id="set-vad-hangover" min="0" max="1500" step="25" value="${c.vadHangoverMs}" />
-              <span class="slider-val" id="val-vad-hangover" style="min-width:46px">${c.vadHangoverMs} ms</span>
+              <span class="slider-val" id="val-vad-hangover">${c.vadHangoverMs} ms</span>
             </div>
           </div>
         </div>
@@ -1034,10 +1046,13 @@ function renderSettingsModal(
       const db = Math.max(-58, Math.min(-2, Math.round(rawDb * 2) / 2));
       const rms = Number(dbToRms(db).toFixed(5));
       const pct = dbToMeterPct(db);
-      const slider = el.querySelector<HTMLInputElement>("#set-vad-threshold");
+      const wrap = el.querySelector<HTMLElement>("#cal-meter-track");
       const threshLine = el.querySelector<HTMLElement>("#cal-threshold");
       const lbl = el.querySelector("#val-vad-threshold");
-      if (slider) slider.value = db.toFixed(1);
+      if (wrap) {
+        wrap.dataset.thresholdDb = db.toFixed(1);
+        wrap.setAttribute("aria-valuenow", db.toFixed(0));
+      }
       if (threshLine) threshLine.style.left = `${pct.toFixed(1)}%`;
       if (lbl) lbl.textContent = `${db.toFixed(0)} dB`;
       const fillEl = el.querySelector<HTMLElement>("#cal-fill");
@@ -1053,11 +1068,12 @@ function renderSettingsModal(
     el.querySelector("#btn-req-mic")?.addEventListener("click", () => window.tsNative?.requestMicPermission());
     el.querySelector("#btn-mic-test")?.addEventListener("click", () => cb.send("setMicTest", { enabled: !state.micTesting }));
 
-    el.querySelector<HTMLElement>("#cal-meter-track")?.addEventListener("mousedown", (e) => {
+    const calWrap = el.querySelector<HTMLElement>("#cal-meter-track");
+    calWrap?.addEventListener("mousedown", (e) => {
       e.preventDefault();
-      const track = e.currentTarget as HTMLElement;
+      calWrap.focus();
       const applyFromX = (clientX: number) => {
-        const rect = track.getBoundingClientRect();
+        const rect = calWrap.getBoundingClientRect();
         if (rect.width <= 0) return;
         const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
         applyThresholdDb(pct * 60 - 60);
@@ -1070,6 +1086,16 @@ function renderSettingsModal(
       };
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
+    });
+    calWrap?.addEventListener("keydown", (e) => {
+      const cur = Number(calWrap.dataset.thresholdDb ?? rmsToDb(c.vadThreshold));
+      if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+        e.preventDefault();
+        applyThresholdDb(cur - 1);
+      } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+        e.preventDefault();
+        applyThresholdDb(cur + 1);
+      }
     });
 
     el.querySelector<HTMLSelectElement>("#set-input-dev")?.addEventListener("change", (e) =>
@@ -1084,10 +1110,6 @@ function renderSettingsModal(
     el.querySelector<HTMLSelectElement>("#set-whisper-key")?.addEventListener("change", (e) =>
       cb.send("setConfig", { patch: { whisperKey: (e.target as HTMLSelectElement).value as HoldKey } }),
     );
-    el.querySelector<HTMLInputElement>("#set-vad-threshold")?.addEventListener("input", (e) => {
-      const db = Number((e.target as HTMLInputElement).value);
-      applyThresholdDb(db);
-    });
     el.querySelector<HTMLInputElement>("#set-vad-hangover")?.addEventListener("input", (e) => {
       const v = Number((e.target as HTMLInputElement).value);
       const lbl = el.querySelector("#val-vad-hangover");
