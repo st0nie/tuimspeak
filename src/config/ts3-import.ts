@@ -197,7 +197,9 @@ export function readLocalTs3Database(dbPath: string = DEFAULT_TS3_SETTINGS_DB): 
         }
       }
 
-      // Field 16 = TeamSpeak 3 Bookmark submessage
+      // Field 16 = TeamSpeak 3 Bookmark submessage:
+      //   f1=name, f2=host, f3=port, f4=nickname, f5=phoneticNickname, f6=identity,
+      //   f7=serverPassword, f8=defaultChannel, f9=channelPassword, f10=defaultChannelId, f14=autoConnect
       const bmBytes = top.find((f) => f.field === 16 && f.bytes)?.bytes;
       if (bmBytes) {
         const sub = decodeProtobuf(bmBytes);
@@ -207,9 +209,9 @@ export function readLocalTs3Database(dbPath: string = DEFAULT_TS3_SETTINGS_DB): 
         if (!host) continue;
         const address = port > 0 && port !== 9987 ? `${host}:${port}` : host;
         const nickname = protoString(sub, 4).trim() || undefined;
-        const serverPassword = protoString(sub, 5) || undefined;
-        const defaultChannel = protoString(sub, 7).trim() || undefined;
-        const channelPassword = protoString(sub, 8) || undefined;
+        const serverPassword = protoString(sub, 7) || undefined;
+        const defaultChannel = protoString(sub, 8).trim() || undefined;
+        const channelPassword = protoString(sub, 9) || undefined;
         const autoConnect = protoInt(sub, 14) === 1 || undefined;
         bookmarks.push({
           name: name || address,
