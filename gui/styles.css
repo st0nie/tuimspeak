@@ -201,7 +201,7 @@ html, body {
   transition: background 100ms, color 100ms;
 }
 
-.tb-icon, .tb-icon-toggle { width: 28px; padding: 0; }
+.tb-icon, .tb-icon-toggle { width: 28px; padding: 0; position: relative; }
 .tb-btn { padding: 0 8px; }
 
 .tb-icon:hover, .tb-icon-toggle:hover, .tb-btn:hover {
@@ -211,8 +211,44 @@ html, body {
 
 .tb-icon-toggle.muted { background: var(--red-soft); color: var(--red); }
 .tb-icon-toggle.away-active { background: var(--amber-soft); color: var(--amber); }
+.tb-icon-toggle.talking { background: var(--green-soft); color: var(--green); }
+.tb-icon-toggle.whisper-active, .tb-btn.whisper-active { background: var(--purple-soft); color: var(--purple); }
 .tb-btn.active { background: var(--green-soft); color: var(--green); }
-.tb-btn.whisper-active { background: var(--purple-soft); color: var(--purple); }
+
+.tb-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--purple);
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.mac-tooltip {
+  position: fixed;
+  z-index: 1200;
+  pointer-events: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--modal-bg);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+.mac-tooltip.visible { opacity: 1; }
 
 /* ---- Full-Width Server Tab Strip ---- */
 .server-tabbar {

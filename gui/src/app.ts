@@ -395,7 +395,7 @@ function openTalkModeContextMenu(x: number, y: number): void {
   if (!state) return;
   const mode = state.config.talkMode;
   const pttKey = state.config.pttKey.toUpperCase();
-  showContextMenu(x, y, "Transmission Mode", [
+  const items: ContextMenuItem[] = [
     {
       label: `${mode === "vad" ? "✓ " : "   "}Voice Activation`,
       action: () => send("setConfig", { patch: { talkMode: "vad" } }),
@@ -405,15 +405,31 @@ function openTalkModeContextMenu(x: number, y: number): void {
       action: () => send("setConfig", { patch: { talkMode: "ptt" } }),
     },
     {
-      label: `${mode === "toggle" ? "✓ " : "   "}Toggle to Talk`,
+      label: `${mode === "toggle" ? "✓ " : "   "}Toggle to Talk (⌃T)`,
       action: () => send("setConfig", { patch: { talkMode: "toggle" } }),
     },
+  ];
+  if (mode === "toggle") {
+    items.push(
+      { sep: true },
+      {
+        label: state.toggled ? "Stop Transmitting (⌃T)" : "Start Transmitting (⌃T)",
+        action: () => send("toggleTalk"),
+      },
+    );
+  }
+  items.push(
     { sep: true },
+    {
+      label: state.micMuted ? "Unmute Microphone (⌃X)" : "Mute Microphone (⌃X)",
+      action: () => send("toggleMic"),
+    },
     {
       label: "Capture Preferences…",
       action: () => openModal({ kind: "settings", tab: "capture" }),
     },
-  ]);
+  );
+  showContextMenu(x, y, "Microphone & Talk Mode", items);
 }
 
 function openWhisperContextMenu(x: number, y: number, sess: SessionViewState): void {
@@ -459,35 +475,44 @@ function updateVoiceMeters(voice: VoiceTelemetry): void {
 function renderToolbarAndTabs(s: AppViewState): void {
   $("active-identity-label").textContent = s.config.defaultIdentity || "default";
 
+  const mode = s.config.talkMode;
+  const modeLabel =
+    mode === "ptt"
+      ? `Push-To-Talk (${s.config.pttKey.toUpperCase()})`
+      : mode === "toggle"
+        ? `Toggle to Talk${s.toggled ? " (On)" : ""}`
+        : "Voice Activation";
+
   const micBtn = $("btn-mic");
   micBtn.classList.toggle("muted", s.micMuted);
+  micBtn.classList.toggle("talking", !s.micMuted && (s.talking || s.toggled));
   micBtn.querySelector(".ic-on")?.classList.toggle("hidden", s.micMuted);
   micBtn.querySelector(".ic-off")?.classList.toggle("hidden", !s.micMuted);
-  micBtn.title = s.micMuted ? "Unmute Microphone (Ctrl+X)" : "Mute Microphone (Ctrl+X)";
+  micBtn.dataset.tip = s.micMuted
+    ? `Microphone Muted · Click to unmute (⌃X) · Right-click for ${modeLabel}`
+    : `Microphone (${modeLabel}) · Click to mute (⌃X) · Right-click to switch mode`;
 
   const spkBtn = $("btn-speaker");
   spkBtn.classList.toggle("muted", s.speakerMuted);
   spkBtn.querySelector(".ic-on")?.classList.toggle("hidden", s.speakerMuted);
   spkBtn.querySelector(".ic-off")?.classList.toggle("hidden", !s.speakerMuted);
-  spkBtn.title = s.speakerMuted ? "Unmute Speakers (Ctrl+D)" : "Mute Speakers (Ctrl+D)";
+  spkBtn.dataset.tip = s.speakerMuted ? "Speakers Muted · Click to unmute (⌃D)" : "Mute Speakers (⌃D)";
 
   const sess = activeSession();
-  $("btn-away").classList.toggle("away-active", Boolean(sess?.away));
-
-  const talkBtn = $("btn-talk");
-  talkBtn.classList.toggle("active", s.talking || s.toggled);
-  const mode = s.config.talkMode;
-  talkBtn.querySelector(".label")!.textContent =
-    mode === "ptt"
-      ? `PTT (${s.config.pttKey.toUpperCase()})`
-      : mode === "toggle"
-        ? "Toggle"
-        : "Talk";
+  const awayBtn = $("btn-away");
+  awayBtn.classList.toggle("away-active", Boolean(sess?.away));
+  awayBtn.dataset.tip = sess?.away ? "Away Active · Click to clear Away status" : "Set Away Status";
 
   const wCount = sess ? sess.whisperTargets.channels.length + sess.whisperTargets.clients.length : 0;
   const wBtn = $("btn-whisper");
   wBtn.classList.toggle("whisper-active", Boolean(s.whisperHeld || sess?.whisperLocked));
-  wBtn.querySelector(".label")!.textContent = wCount > 0 ? `Whisper (${wCount})` : "Whisper";
+  const wBadge = $("whisper-badge");
+  wBadge.textContent = String(wCount);
+  wBadge.classList.toggle("hidden", wCount === 0);
+  wBtn.dataset.tip =
+    wCount > 0
+      ? `Whisper (${wCount} ${wCount === 1 ? "target" : "targets"}) · Hold to whisper, click to lock, right-click for list`
+      : "Whisper · Right-click channels or users to add targets";
 
   // Server Tab Strip (only shown when ≥ 1 server is open)
   const tabbar = $("server-tabbar");
@@ -1260,7 +1285,13 @@ function init(): void {
   $("meter-cluster").addEventListener("click", () => openModal({ kind: "settings", tab: "capture" }));
   $("dock-device").addEventListener("click", () => openModal({ kind: "settings", tab: "playback" }));
 
-  $("btn-mic").addEventListener("click", () => send("toggleMic"));
+  const micBtn = $("btn-mic");
+  micBtn.addEventListener("click", () => send("toggleMic"));
+  micBtn.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openTalkModeContextMenu(e.clientX, e.clientY);
+  });
   $("btn-speaker").addEventListener("click", () => send("toggleSpeaker"));
   $("btn-away").addEventListener("click", () => {
     const sess = activeSession();
@@ -1269,23 +1300,41 @@ function init(): void {
     else openModal({ kind: "away" });
   });
 
-  // Hold to Talk / Toggle Talk button
-  const talkBtn = $("btn-talk");
-  let talkPressed = false;
-  talkBtn.addEventListener("mousedown", (e) => {
-    if (e.button !== 0) return;
-    if (state?.config.talkMode === "toggle") {
-      send("toggleTalk");
-    } else {
-      talkPressed = true;
-      send("setHold", { source: "mouse", held: true });
+  // Native macOS-style hover tooltips for [data-tip] elements
+  let tipTimer: ReturnType<typeof setTimeout> | null = null;
+  let tipTarget: HTMLElement | null = null;
+  const tipEl = $("mac-tooltip");
+  const hideTip = () => {
+    if (tipTimer) {
+      clearTimeout(tipTimer);
+      tipTimer = null;
     }
+    tipTarget = null;
+    tipEl.classList.remove("visible");
+    tipEl.classList.add("hidden");
+  };
+  document.addEventListener("mouseover", (e) => {
+    const el = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-tip]");
+    if (el === tipTarget) return;
+    hideTip();
+    if (!el || !el.dataset.tip) return;
+    tipTarget = el;
+    tipTimer = setTimeout(() => {
+      if (!tipTarget || !tipTarget.dataset.tip) return;
+      tipEl.textContent = tipTarget.dataset.tip;
+      tipEl.classList.remove("hidden");
+      const r = tipTarget.getBoundingClientRect();
+      const tr = tipEl.getBoundingClientRect();
+      const left = Math.max(8, Math.min(window.innerWidth - tr.width - 8, r.left + r.width / 2 - tr.width / 2));
+      const below = r.bottom + 7 + tr.height <= window.innerHeight - 6;
+      const top = below ? r.bottom + 7 : Math.max(8, r.top - tr.height - 7);
+      tipEl.style.left = `${left}px`;
+      tipEl.style.top = `${top}px`;
+      tipEl.classList.add("visible");
+    }, 340);
   });
-  talkBtn.addEventListener("contextmenu", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    openTalkModeContextMenu(e.clientX, e.clientY);
-  });
+  document.addEventListener("mousedown", hideTip, true);
+  window.addEventListener("blur", hideTip);
 
   let whisperPressed = false;
   const whisperBtn = $("btn-whisper");
@@ -1371,10 +1420,6 @@ function init(): void {
   );
 
   window.addEventListener("mouseup", () => {
-    if (talkPressed) {
-      talkPressed = false;
-      send("setHold", { source: "mouse", held: false });
-    }
     if (whisperPressed) {
       whisperPressed = false;
       send("whisperButtonRelease");
