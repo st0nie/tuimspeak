@@ -522,8 +522,13 @@ export class Controller {
     const extras = session && this.extras.get(session.id);
     if (!session || !extras || !session.connected) return;
     const now = this.now();
-    const selection = session.store.getState().selection;
-    if (selection?.kind === "client" && !extras.clientInfoDenied) {
+    const sessionState = session.store.getState();
+    const selection = sessionState.selection;
+    if (
+      selection?.kind === "client" &&
+      !extras.clientInfoDenied &&
+      sessionState.snapshot?.clients.some((c) => c.id === selection.id)
+    ) {
       const last = extras.lastClientInfo;
       if (!last || last.clientId !== selection.id || now - last.at >= CLIENT_INFO_INTERVAL_MS) {
         extras.lastClientInfo = { clientId: selection.id, at: now };

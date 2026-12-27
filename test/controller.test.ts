@@ -151,6 +151,23 @@ describe("connection info polling (§9.2)", () => {
     controller.poll();
     expect(fake.take()).toEqual([]);
   });
+
+  test("stops polling clientconninfo when the selected client leaves or is kicked", () => {
+    let t = 10_000;
+    const { controller, session, fake } = setup({}, () => t);
+    fake.push(snapshot([client(1, 1, "me"), client(480, 1, "wolf")]));
+    session.select({ kind: "client", id: 480 });
+    fake.take();
+    controller.poll();
+    expect(fake.take("clientconninfo")).toEqual(["clientconninfo 480"]);
+
+    // Client 480 is kicked / leaves -> selection resets and polling stops
+    fake.push(snapshot([client(1, 1, "me")]));
+    t += 10_000;
+    controller.poll();
+    expect(fake.take("clientconninfo")).toEqual([]);
+    expect(session.store.getState().selection).toEqual({ kind: "server" });
+  });
 });
 
 describe("files (§9.6)", () => {

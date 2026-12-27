@@ -237,9 +237,17 @@ export function reduce(state: SessionState, event: ConnectorEvent, now = Date.no
         targets.channels.every((id) => channelIds.has(id)) && targets.clients.every((id) => names.has(id))
           ? targets
           : { channels: targets.channels.filter((id) => channelIds.has(id)), clients: targets.clients.filter((id) => names.has(id)) };
+      // Clear selection if the selected client disconnected/was kicked or the selected channel was deleted.
+      let selection = state.selection;
+      if (selection?.kind === "client" && !names.has(selection.id)) {
+        selection = { kind: "server" };
+      } else if (selection?.kind === "channel" && !channelIds.has(selection.id)) {
+        selection = { kind: "server" };
+      }
       return {
         snapshot,
         tabs,
+        selection,
         away: own?.away ?? state.away,
         talkers: state.talkers.filter((id) => names.has(id)),
         whisperers: state.whisperers.filter((id) => names.has(id)),
