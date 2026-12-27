@@ -340,7 +340,8 @@ void SetupMacAppIntegration(void* nsWindowHandle, MacAppCallbacks callbacks) {
 
     if (win) {
       [win setReleasedWhenClosed:NO];
-      [win setStyleMask:([win styleMask] | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable)];
+      [win setStyleMask:([win styleMask] | NSWindowStyleMaskTitled | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable)];
+      [win setCollectionBehavior:([win collectionBehavior] | NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorManaged)];
 
       // Keep traffic lights fully active: yellow minimizes to Dock, red hides to background (keeps voice alive!)
       NSButton* minBtn = [win standardWindowButton:NSWindowMiniaturizeButton];
@@ -375,13 +376,16 @@ void SetupMacAppIntegration(void* nsWindowHandle, MacAppCallbacks callbacks) {
     [appMenuItem setSubmenu:appMenu];
     [mainMenu addItem:appMenuItem];
 
-    // Connections Menu (TeamSpeak 3 standard)
+    // Connections Menu (TeamSpeak 3 standard + macOS Close Window ⌘W)
     NSMenuItem* connMenuItem = [[NSMenuItem alloc] initWithTitle:@"Connections" action:nil keyEquivalent:@""];
     NSMenu* connMenu = [[NSMenu alloc] initWithTitle:@"Connections"];
     NSMenuItem* connectItem = [connMenu addItemWithTitle:@"Connect…" action:@selector(openConnect:) keyEquivalent:@"s"];
     [connectItem setTarget:g_macController];
     NSMenuItem* connectTabItem = [connMenu addItemWithTitle:@"Connect in New Tab…" action:@selector(openConnect:) keyEquivalent:@"n"];
     [connectTabItem setTarget:g_macController];
+    [connMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem* closeWinItem = [connMenu addItemWithTitle:@"Close Window" action:@selector(hideMainWindow:) keyEquivalent:@"w"];
+    [closeWinItem setTarget:g_macController];
     [connMenuItem setSubmenu:connMenu];
     [mainMenu addItem:connMenuItem];
 
@@ -430,17 +434,12 @@ void SetupMacAppIntegration(void* nsWindowHandle, MacAppCallbacks callbacks) {
     [editMenuItem setSubmenu:editMenu];
     [mainMenu addItem:editMenuItem];
 
-    // Window Menu (native macOS Minimize / Zoom / Close to Background)
+    // Window Menu (100% standard macOS Window menu; macOS auto-inserts Fill/Center/Tile/window list)
     NSMenuItem* winMenuItem = [[NSMenuItem alloc] initWithTitle:@"Window" action:nil keyEquivalent:@""];
     NSMenu* winMenu = [[NSMenu alloc] initWithTitle:@"Window"];
-    NSMenuItem* minMenuItem = [winMenu addItemWithTitle:@"Minimize" action:@selector(minimizeMainWindow:) keyEquivalent:@"m"];
-    [minMenuItem setTarget:g_macController];
+    [winMenu addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
     [winMenu addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
-    NSMenuItem* closeWinItem = [winMenu addItemWithTitle:@"Close Window" action:@selector(hideMainWindow:) keyEquivalent:@"w"];
-    [closeWinItem setTarget:g_macController];
     [winMenu addItem:[NSMenuItem separatorItem]];
-    NSMenuItem* showWinItem = [winMenu addItemWithTitle:@"Show TuimSpeak" action:@selector(showMainWindow:) keyEquivalent:@""];
-    [showWinItem setTarget:g_macController];
     [winMenu addItemWithTitle:@"Bring All to Front" action:@selector(arrangeInFront:) keyEquivalent:@""];
     [winMenuItem setSubmenu:winMenu];
     [mainMenu addItem:winMenuItem];
